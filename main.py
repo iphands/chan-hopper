@@ -3,8 +3,19 @@ import json
 import time
 import sys
 import getpass
+import logging
 
 from enum import Enum
+
+# Allow network connections to stabilize after configuration changes
+SETTLE_TIME_SECONDS = 5
+
+# Configure logging to maintain exact output format
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(message)s',
+    handlers=[logging.StreamHandler(sys.stdout)]
+)
 
 from lib.remote import Remote
 from lib.tester import Tester
@@ -76,7 +87,7 @@ def dump_data(start: int, data: str, debug: bool) -> None:
     out_file = f"results.{start}.json"
     with open(out_file, "w") as f:
         f.write(data)
-        print(f"Wrote results to: {out_file}")
+        logging.info(f"Wrote results to: {out_file}")
 
 
 def test(
@@ -90,7 +101,7 @@ def test(
     debug: bool = False,
 ) -> None:
     if debug:
-        print(
+        logging.info(
             f"""DEBUG:
 m: {m}
 ap_id: {ap_id}
@@ -110,7 +121,7 @@ debug: {debug}
     if mode == "5":
         chans = channels_five
 
-    # chans = [1]
+
 
     client = Client(unifi_host, ap_id=ap_id, debug=debug)
     if not client.init():
@@ -124,11 +135,11 @@ debug: {debug}
 
     try:
         chan_two, chan_five = client.get_current_chans()
-    except:
+    except Exception:
         return
 
     for chan in chans:
-        print(f"\n#### Testing channel: {chan}")
+        logging.info(f"\n#### Testing channel: {chan}")
 
         if mode == "5":
             chan_five = chan
@@ -141,7 +152,7 @@ debug: {debug}
             if not nm.wait_for_chan(chan):
                 continue
         else:
-            time.sleep(5)
+            time.sleep(SETTLE_TIME_SECONDS)
             Pinger.wait_for_ping(iperf_host, debug)
             if not remote.wait_for_chan(chan):
                 continue
@@ -149,14 +160,14 @@ debug: {debug}
         Pinger.wait_for_ping(iperf_host, debug)
 
         if not debug:
-            time.sleep(5)  # settle just a bit
+            time.sleep(SETTLE_TIME_SECONDS)  # settle just a bit
             tester.run(chan)
         dump_data(int(start), json.dumps(tester.get_results()), debug)
 
     end = time.time()
     delta = end - start
-    print("\nDone!")
-    print("Run took {:.2f}s".format(delta))
+    logging.info("\nDone!")
+    logging.info("Run took {:.2f}s".format(delta))
     dump_data(int(start), json.dumps(tester.get_results()), debug)
 
 

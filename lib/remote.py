@@ -3,6 +3,9 @@ import paramiko
 
 from .utils import Say
 
+# Allow remote SSH connections to establish
+REMOTE_WAIT_SECONDS = 1
+
 
 class Remote:
     def __init__(self, host: str, dev: str, debug: bool = False) -> None:
@@ -29,11 +32,11 @@ class Remote:
                     return True
 
                 Say.mid(".")
-                time.sleep(1)
+                time.sleep(REMOTE_WAIT_SECONDS)
                 retried = True
             except Exception as e:
                 Say.mid(".")
-                time.sleep(1)
+                time.sleep(REMOTE_WAIT_SECONDS)
                 retried = True
 
         return False

@@ -45,7 +45,7 @@ class Tester:
         summary = 0
         try:
             summary = self._run(chan)
-        except:
+        except (iperf3.Iperf3Error, json.JSONDecodeError, KeyError, Exception):
             Say.end("ERROR: test failed")
             self.results[chan] = {"error": "error"}
             return

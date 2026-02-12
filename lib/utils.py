@@ -1,4 +1,5 @@
 import sys
+import logging
 from typing import List, Tuple
 
 
@@ -15,11 +16,15 @@ class Say:
 
     @staticmethod
     def end(s: str = "done") -> None:
-        print(s)
+        sys.stdout.write(f"{s}\n")
+        sys.stdout.flush()
+        logging.info(s)
 
     @staticmethod
     def err(s: str) -> None:
-        print(f"ERROR: {s}")
+        sys.stdout.write(f"ERROR: {s}\n")
+        sys.stdout.flush()
+        logging.info(f"ERROR: {s}")
 
 
 class Utils:

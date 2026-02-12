@@ -36,5 +36,5 @@ class Pinger:
 
                 Say.end()
                 return
-            except:
+            except Exception:
                 pass

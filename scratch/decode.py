@@ -1,13 +1,21 @@
 import json
 import sys
 import os
+import logging
+
+# Configure logging to maintain exact output format
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(message)s',
+    handlers=[logging.StreamHandler(sys.stdout)]
+)
 
 
 def mbps(n: int) -> str:
     return "{:.2f}".format(n / 1000 / 1000)
 
 
-# print("chan, sent, recv, max_rtt, min_rtt, mean_rtt, retrans")
+
 def process(fname: str, dt: str = "") -> None:
     with open(fname, "r") as f:
         o = json.loads(f.read())
@@ -25,8 +33,8 @@ def process(fname: str, dt: str = "") -> None:
             r_bps = data["end"]["sum_received"]["bits_per_second"]
             s_mbps = mbps(s_bps)
             r_mbps = mbps(r_bps)
-            sum_mbps = float(s_mbps) + float(r_mbps)
-            sum_mbps = str(round(sum_mbps, 2))
+            sum_mbps_val = float(s_mbps) + float(r_mbps)
+            sum_mbps = str(round(sum_mbps_val, 2))
 
             sender = data["end"]["streams"][0]["sender"]
             max_rtt = sender["max_rtt"]
@@ -39,8 +47,8 @@ def process(fname: str, dt: str = "") -> None:
             if dt != "":
                 arr.insert(0, dt)
 
-            arr = map(lambda x: str(x), arr)
-            print(", ".join(arr))
+            arr = list(map(lambda x: str(x), arr))
+            logging.info(", ".join(arr))
 
 
 def process_all(path: str) -> None:

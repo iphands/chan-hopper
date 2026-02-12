@@ -3,6 +3,11 @@ import time
 
 from .utils import Say
 
+# Wait for NetworkManager to process connection changes
+RECONNECT_WAIT_SECONDS = 1
+# Polling interval for checking channel changes
+CHANNEL_CHECK_INTERVAL = 0.250
+
 
 class NetworkManager:
     def __init__(self, uuid: str, debug: bool = False) -> None:
@@ -17,13 +22,13 @@ class NetworkManager:
                     # Note this will fail if not already active
                     # in that case its okay to continue with up
                     subprocess.check_output(["nmcli", "conn", "down", self.uuid])
-                except:
+                except subprocess.CalledProcessError:
                     pass
-                time.sleep(1)
+                time.sleep(RECONNECT_WAIT_SECONDS)
                 subprocess.check_output(["nmcli", "conn", "up", self.uuid])
-                time.sleep(1)
+                time.sleep(RECONNECT_WAIT_SECONDS)
                 break
-            except:
+            except subprocess.CalledProcessError:
                 pass
 
     def wait_for_chan(self, chan: int) -> bool:
@@ -34,18 +39,17 @@ class NetworkManager:
                 if self.debug:
                     out = f"channel {chan}"
                 else:
-                    out = subprocess.check_output(["iw", "dev"])
-                    out = str(out)
+                    out = subprocess.check_output(["iw", "dev"]).decode()
 
                 if f"channel {chan}" in out:
                     end = time.time()
-                    delta = (end - start) * 1000
-                    delta = "{:.2f}".format(delta)
+                    delta_val = (end - start) * 1000
+                    delta = "{:.2f}".format(delta_val)
                     Say.end(f"channel switch hit after {delta}ms")
                     return True
-                time.sleep(0.250)
+                time.sleep(CHANNEL_CHECK_INTERVAL)
                 continue
             self.try_reconnect()
-            time.sleep(1)
+            time.sleep(RECONNECT_WAIT_SECONDS)
         Say.end("WARN: wait_for_chan failed!")
         return False

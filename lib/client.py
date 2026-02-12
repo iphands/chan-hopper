@@ -32,7 +32,10 @@ class Client:
             "sec-fetch-dest": "empty",
             "sec-fetch-mode": "cors",
             "sec-fetch-site": "same-origin",
-            "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "user-agent": (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+            ),
             "x-csrf-token": "vl43nTFWqzFAI4nqLJ0WnwS4B6q43xwC",
         }
 
@@ -42,7 +45,7 @@ class Client:
             with open(f"{Path.home()}/.config/chan-hopper.json", "r") as f:
                 self.cookies = json.loads(f.read())
                 Say.end()
-        except:
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
             Say.err(f"Unable to load auth config, {self.rerun_auth_msg}")
             return False
         return True
