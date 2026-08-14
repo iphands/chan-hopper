@@ -1,7 +1,6 @@
 # chan-hopper
 
 [![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 [![Type Checker](https://img.shields.io/badge/type%20checker-Pyre-orange.svg)](https://pyre-check.org/)
 
@@ -22,7 +21,6 @@ Automated WiFi channel performance testing tool for UniFi access points. Chan-ho
 - [Security Considerations](#security-considerations)
 - [Contributing](#contributing)
 - [Support](#support)
-- [License](#license)
 
 ---
 
@@ -733,12 +731,6 @@ python main.py auth --unifi-host <host> --user <user>
 | "Could not get current channels" | Invalid AP ID | Verify AP ID in controller |
 | "Channel switch failed" | AP not responding | Check AP connectivity |
 | "iperf3 connection refused" | Server not running | Start iperf3 server |
-
----
-
-## License
-
-MIT License - see [LICENSE](LICENSE) file for details.
 
 ---
 
