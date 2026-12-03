@@ -123,15 +123,7 @@ class Client:
         return body
 
     def get_radio_table(self) -> List[Dict[str, Any]]:
-        try:
-            body = self.check(self.get("/api/s/default/stat/device"))
-        except requests.RequestException as e:
-            raise Unreachable(f"could not reach controller: {e}") from e
-
-        for d in body.get("data", []):
-            if d["_id"] == self.ap_id:
-                return d["radio_table"]
-        raise ClientError(f"AP {self.ap_id} not found on controller")
+        return self.get_device()["radio_table"]
 
     @staticmethod
     def find_radio(radio_table: List[Dict[str, Any]], radio: str) -> Dict[str, Any]:
@@ -154,6 +146,34 @@ class Client:
             return int(self.find_radio(self.get_radio_table(), radio)["ht"])
         except (KeyError, ValueError):
             return None
+
+    def get_device(self) -> Dict[str, Any]:
+        try:
+            body = self.check(self.get("/api/s/default/stat/device"))
+        except requests.RequestException as e:
+            raise Unreachable(f"could not reach controller: {e}") from e
+
+        for d in body.get("data", []):
+            if d["_id"] == self.ap_id:
+                return d
+        raise ClientError(f"AP {self.ap_id} not found on controller")
+
+    def get_radio_stats(self, radio: str, chan: int) -> Dict[str, float]:
+        """How busy the AP says the channel is, in percent of air time. Empty if unknown.
+
+        The controller only hears from the AP every so often, so ignore stats that are
+        still about another channel.
+        """
+        if self.debug:
+            return {}
+        try:
+            stats = self.find_radio(self.get_device().get("radio_table_stats", []), radio)
+            if stats.get("channel") != chan or stats.get("cu_total") is None:
+                return {}
+            ours = (stats.get("cu_self_rx") or 0) + (stats.get("cu_self_tx") or 0)
+            return {"busy": stats["cu_total"], "busy_others": max(0, stats["cu_total"] - ours)}
+        except (ClientError, KeyError):
+            return {}
 
     def change_chan(self, radio: str, chan: Channel) -> None:
         """Change one radio's channel, sending every other radio setting back as is."""

@@ -2,7 +2,9 @@ import re
 import subprocess
 import time
 
-from .utils import Say
+from typing import Dict
+
+from .utils import Say, Utils
 
 # Seconds. Some DFS channels need a 10 minute radar check before the AP may use them
 MAX_WAIT = 15 * 60
@@ -12,6 +14,29 @@ class NetworkManager:
     def __init__(self, uuid: str, debug: bool = False) -> None:
         self.uuid = uuid
         self.debug = debug
+
+    def device(self) -> str:
+        """The wifi device the connection is active on, or an empty string."""
+        res = subprocess.run(
+            ["nmcli", "-g", "GENERAL.DEVICES", "conn", "show", self.uuid],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        return res.stdout.strip().split("\n")[0]
+
+    def link_info(self) -> Dict[str, float]:
+        """Signal and link rates of the connection. Empty if they cannot be read."""
+        if self.debug:
+            return {}
+        try:
+            dev = self.device()
+            if not dev:
+                return {}
+            out = subprocess.check_output(["iw", "dev", dev, "link"], text=True)
+        except (OSError, subprocess.CalledProcessError):
+            return {}
+        return Utils.parse_link(out)
 
     def try_reconnect(self) -> None:
         if self.debug:
