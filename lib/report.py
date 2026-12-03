@@ -7,15 +7,23 @@ from typing import Any, Dict, List, Optional
 
 TEMPLATE: Path = Path(__file__).with_name("report.html")
 
-# A channel's score is the average of four marks out of 100.
+# A channel's score is the average of five marks out of 100.
 #
 #   loss:    percent of packets lost. LOSS_FULL or less gets 100, LOSS_NONE or more gets 0
 #   latency: ms, same idea
 #   jitter:  ms, same idea
 #   speed:   Mb/s, as a share of the fastest channel
+#   steady:  the average of two marks: one for the percent of seconds the speed
+#            stalled, one for the slowest 5% of pings under load, in ms
 LOSS_FULL, LOSS_NONE = 0.0, 1.0
 LATENCY_FULL, LATENCY_NONE = 5.0, 50.0
 JITTER_FULL, JITTER_NONE = 1.0, 20.0
+STALLED_FULL, STALLED_NONE = 0.0, 25.0
+SPIKE_FULL, SPIKE_NONE = 20.0, 200.0
+
+# A second of a speed test has stalled when it is slower than this share of
+# that test's middle second
+STALL = 0.5
 
 # Channels this many points or fewer behind the best count as just as good
 CLOSE = 3.0
@@ -44,6 +52,18 @@ def first(values: List[Optional[float]]) -> int:
         if v is not None:
             return i
     return -1
+
+
+def stalled(tests: List[Optional[List[float]]]) -> Optional[float]:
+    """Percent of the seconds of these speed tests that stalled."""
+    seconds = slow = 0
+    for sec in tests:
+        if not sec:
+            continue
+        limit = STALL * statistics.median(sec)
+        seconds += len(sec)
+        slow += sum(1 for v in sec if v < limit)
+    return 100 * slow / seconds if seconds else None
 
 
 def scale(value: float, full: float, none: float) -> float:
@@ -127,6 +147,7 @@ class Report:
             "jitter": jitter[first(jitter)] if first(jitter) >= 0 else None,
             "jitterUp": udp_up.get("jitter"),
             "jitterDown": udp_down.get("jitter"),
+            "stalled": stalled([up.get("sec"), down.get("sec")]),
             "tcpRtt": latency[2],
             "retr": retr,
             "signal": run.get("link", {}).get("signal"),
@@ -156,6 +177,12 @@ class Report:
         # Old results have nothing to work jitter out from
         if m["jitter"] is not None:
             marks["jitter"] = scale(m["jitter"], JITTER_FULL, JITTER_NONE)
+        steady = [
+            None if m["stalled"] is None else scale(m["stalled"], STALLED_FULL, STALLED_NONE),
+            None if m["p95"] is None else scale(m["p95"], SPIKE_FULL, SPIKE_NONE),
+        ]
+        if first(steady) >= 0:
+            marks["steady"] = mean(steady)
         return marks
 
     @staticmethod
@@ -201,6 +228,7 @@ class Report:
         fastest = max((c["speed"] for c in ok), default=0.0)
         for c in ok:
             c["marks"] = Report.marks(c, fastest)
+            c["steady"] = c["marks"].get("steady")
             c["score"] = Report.score(c, fastest)
             scores = [Report.score(m, fastest) for m in c.pop("rounds")]
             c["runs"] = len(scores)
@@ -284,6 +312,9 @@ class Report:
                 "loss": [LOSS_FULL, LOSS_NONE],
                 "latency": [LATENCY_FULL, LATENCY_NONE],
                 "jitter": [JITTER_FULL, JITTER_NONE],
+                "stalled": [STALLED_FULL, STALLED_NONE],
+                "spike": [SPIKE_FULL, SPIKE_NONE],
+                "stall": STALL,
             },
             "channels": channels,
             "best": None,

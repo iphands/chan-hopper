@@ -78,6 +78,13 @@ svg text.lbl { fill: var(--ink); font-size: 12px; font-weight: 650; }
 .hrow.head span { white-space: nowrap; }
 .cells { display: flex; gap: 2px; height: 22px; }
 .cells i { flex: 1; border-radius: 2px; background: color-mix(in oklab, var(--accent) var(--p), var(--grid)); }
+.hrow.st { grid-template-columns: 84px 1fr 56px 76px 76px 110px; min-height: 30px; }
+.strips { display: grid; gap: 2px; }
+.strips .cells { height: 11px; }
+.strips .cells:only-child { height: 22px; }
+.strips .cells i { background: var(--grid); }
+.strips .cells i.x { background: var(--ink); }
+.hrow.b .strips .cells i.x { background: var(--accent); }
 .cells i:hover { outline: 2px solid var(--ink); }
 .hrow.b .lab { font-weight: 700; }
 .pill { font-size: 11px; font-weight: 400; border: 1px solid var(--accent); border-radius: 9px; padding: 0 6px; margin-left: 6px; }
@@ -106,7 +113,7 @@ summary { cursor: pointer; color: var(--ink2); width: fit-content; }
 @media (max-width: 860px) {
   .two { grid-template-columns: 1fr; }
   .tiles { gap: 24px; } .tiles dd { font-size: 22px; }
-  .hrow { grid-template-columns: 76px 1fr 96px; gap: 8px; }
+  .hrow, .hrow.st { grid-template-columns: 76px 1fr 96px; gap: 8px; }
   .hrow .n { display: none; }
 }
 @media (max-width: 520px) {
@@ -129,7 +136,7 @@ summary { cursor: pointer; color: var(--ink2); width: fit-content; }
 <div id="tip" hidden></div>
 <script>
 const D = /*DATA*/;
-const TABS = ["Dashboard", "Speed vs latency", "Heat map", "Every test overlaid", "Radio"];
+const TABS = ["Dashboard", "Speed vs latency", "Heat map", "Every test overlaid", "Steadiness", "Radio"];
 const LOW_LOSS = 0.1;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
@@ -141,7 +148,7 @@ const ms = v => has(v) ? (v < 10 ? v.toFixed(1) : r(v)) : "–";
 const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 const list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 const speeds = c => has(c.down) && has(c.up) ? `${r(c.down)} Mb/s down, ${r(c.up)} up` : `${r(c.speed)} Mb/s`;
-const tip = c => esc(`Channel ${c.ch}\nScore ${r(c.score)} out of 100\nLoss ${pct(c.loss)}\nLatency ${ms(c.latency)} ms${has(c.jitter) ? `\nJitter ${ms(c.jitter)} ms` : ""}\n${speeds(c)}`);
+const tip = c => esc(`Channel ${c.ch}\nScore ${r(c.score)} out of 100\nLoss ${pct(c.loss)}\nLatency ${ms(c.latency)} ms${has(c.jitter) ? `\nJitter ${ms(c.jitter)} ms` : ""}\n${speeds(c)}${has(c.steady) ? `\nSteadiness ${r(c.steady)} out of 100${has(c.stalled) ? `, ${r(c.stalled)}% of seconds stalled` : ""}` : ""}`);
 let tab = 0, dir = "down", redraw = () => {};
 // The second-by-second speeds to show: download, unless upload was picked or is all there is
 const sec = c => (dir === "up" ? c.secUp : c.secDown) || c.sec;
@@ -169,21 +176,21 @@ function hero(m) {
   const close = n ? `${n > 4 ? `${n} other channels` : `${n > 1 ? "Channels" : "Channel"} ${list(m.close)}`} scored within ${pts} points, so treat ${n > 1 ? "them" : "it"} as just as good.`
     : of > 1 ? `No other channel scored within ${pts} points.` : "";
   const rank = (k, dir) => { if (of < 2) return ""; const p = 1 + m.ok.filter(c => has(c[k]) && (c[k] - t[k]) * dir > 1e-9).length; return `<p>${p === 1 ? "Best" : ord(p) + " best"} of ${of}</p>`; };
-  return `<section class="hero"><div><p class="eyebrow">Best channel</p><h2>Channel ${t.ch}</h2><p class="tie">Scored ${r(t.score)} out of 100 for low loss, low latency${m.jitter ? ", low jitter" : ""} and high speed. ${close}</p></div>
+  return `<section class="hero"><div><p class="eyebrow">Best channel</p><h2>Channel ${t.ch}</h2><p class="tie">Scored ${r(t.score)} out of 100 for low loss, low latency${m.jitter ? ", low jitter" : ""}, high speed${has(t.steady) ? " and steadiness" : ""}. ${close}</p></div>
     <dl class="tiles"><div><dt>Loss</dt><dd>${pct(t.loss)}</dd>${rank("loss", -1)}</div><div><dt>Latency</dt><dd>${ms(t.latency)} <small>ms</small></dd>${rank("latency", -1)}</div>
-    ${has(t.jitter) ? `<div><dt>Jitter</dt><dd>${ms(t.jitter)} <small>ms</small></dd>${rank("jitter", -1)}</div>` : ""}<div><dt>Speed</dt><dd>${r(t.speed)} <small>Mb/s</small></dd>${rank("speed", 1)}</div></dl></section>`;
+    ${has(t.jitter) ? `<div><dt>Jitter</dt><dd>${ms(t.jitter)} <small>ms</small></dd>${rank("jitter", -1)}</div>` : ""}<div><dt>Speed</dt><dd>${r(t.speed)} <small>Mb/s</small></dd>${rank("speed", 1)}</div>${has(t.steady) ? `<div><dt>Steadiness</dt><dd>${r(t.steady)} <small>of 100</small></dd>${rank("steady", 1)}</div>` : ""}</dl></section>`;
 }
 const noResult = m => m.bad.map(c => `<p class="bad">Channel ${c.ch} has no result: ${esc(c.error)}</p>`).join("");
 function numbers(m, skipBad) {
-  const s = D.scales, marks = m.jitter ? "four" : "three";
+  const s = D.scales, marks = ["no", "one", "two", "three", "four", "five"][Object.keys(m.top.marks).length];
   const cols = [["Score", c => r(c.score) + (c.runs > 1 ? ` (${r(c.scoreMin)} to ${r(c.scoreMax)})` : "")], ["Loss", c => pct(c.loss)], ["Latency, ms", c => ms(c.latency)], ["Idle latency", c => ms(c.idle)], ["Slowest 5%", c => ms(c.p95)],
     ["Worst ping", c => ms(c.pingMax)], ["Ping loss", c => pct(c.pingLoss)],
-    ["Jitter, ms", c => ms(c.jitter)], ["Download, Mb/s", c => r(c.down)], ["Upload", c => r(c.up)], ["Latency at full speed", c => ms(c.tcpRtt)], ["TCP packets resent", c => r(c.retr)],
+    ["Jitter, ms", c => ms(c.jitter)], ["Steadiness", c => r(c.steady)], ["Seconds stalled", c => has(c.stalled) ? r(c.stalled) + "%" : "–"], ["Download, Mb/s", c => r(c.down)], ["Upload", c => r(c.up)], ["Latency at full speed", c => ms(c.tcpRtt)], ["TCP packets resent", c => r(c.retr)],
     ["Signal, dBm", c => r(c.signal)], ["Link rate, Mb/s", c => r(c.linkRate)], ["Channel in use by others", c => has(c.busy) ? r(c.busy) + "%" : "–"], ["Rounds", c => c.runs + (c.failed ? ` (${c.failed} failed)` : "")]]
     .filter(([, f]) => m.ok.some(c => f(c) !== "–"));
   const problems = m.ok.filter(c => c.problems.length).map(c => `<p class="bad">Channel ${c.ch}: ${esc(c.problems.join("; "))}</p>`).join("");
   return `${skipBad ? "" : noResult(m)}
-  <p class="how">How the score works: it is the average of ${marks} marks out of 100. Loss gets 100 at ${num(s.loss[0])}% of packets lost, falling to 0 at ${num(s.loss[1])}%. Latency gets 100 at ${num(s.latency[0])} ms or less, falling to 0 at ${num(s.latency[1])} ms.${m.jitter ? ` Jitter gets 100 at ${num(s.jitter[0])} ms or less, falling to 0 at ${num(s.jitter[1])} ms.` : ""} Speed is this channel's speed as a share of the fastest channel's.${m.rounds > 1 ? " Every number is the middle value of the rounds." : ""}</p>
+  <p class="how">How the score works: it is the average of ${marks} marks out of 100. Loss gets 100 at ${num(s.loss[0])}% of packets lost, falling to 0 at ${num(s.loss[1])}%. Latency gets 100 at ${num(s.latency[0])} ms or less, falling to 0 at ${num(s.latency[1])} ms.${m.jitter ? ` Jitter gets 100 at ${num(s.jitter[0])} ms or less, falling to 0 at ${num(s.jitter[1])} ms.` : ""} Speed is this channel's speed as a share of the fastest channel's.${has(m.top.steady) ? ` Steadiness is the average of two marks. One is for seconds where the speed stalled, meaning it fell below ${r(s.stall * 100)}% of that test's usual speed: 100 with none, falling to 0 at ${num(s.stalled[1])}% of seconds.${has(m.top.p95) ? ` The other is for the slowest 5% of pings: 100 at ${num(s.spike[0])} ms or less, falling to 0 at ${num(s.spike[1])} ms.` : ""}` : ""}${m.rounds > 1 ? " Every number is the middle value of the rounds." : ""}</p>
   <details><summary>Show the numbers</summary><div class="wrap"><table class="nums num"><thead><tr><th class="l">Channel</th>${cols.map(([t]) => `<th>${t}</th>`).join("")}</tr></thead><tbody>
   ${m.ranked.map(c => `<tr class="${c === m.top ? "b" : ""}"><td class="l">${c.ch}${c === m.top ? " (best)" : ""}</td>${cols.map(([, f]) => `<td>${f(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${problems}</details>`;
 }
@@ -197,10 +204,13 @@ const KINDS = {
   loss: { val: c => c.loss, pair: ["lossDown", "lossUp"], lab: pct, f: v => num(v) + "%", floor: .1 },
   latency: { val: c => c.latency, range: c => [c.idle, c.p95] },
   jitter: { val: c => c.jitter, pair: ["jitterDown", "jitterUp"], lab: ms },
+  steady: { val: c => c.steady, lab: r, ticks: [0, 25, 50, 75, 100] },
   speed: { val: c => c.speed, pair: ["down", "up"], lab: r },
   signal: { val: c => c.signal, dot: true, lab: r, tip: radioTip },
   linkRate: { val: c => c.linkRate, lab: r, tip: radioTip },
   busy: { val: c => c.busy, lab: v => r(v) + "%", f: v => num(v) + "%", floor: 10, tip: radioTip },
+  stalled: { val: c => c.stalled, lab: v => r(v) + "%", f: v => num(v) + "%", floor: 10 },
+  spikes: { val: c => c.p95, range: c => [c.latency, c.pingMax] },
   tcpRtt: { val: c => c.tcpRtt, range: c => [c.idle, null], tip: radioTip },
 };
 const paired = (m, kind) => { const p = KINDS[kind].pair; return !!p && m.ok.some(c => has(c[p[0]]) && has(c[p[1]])); };
@@ -211,7 +221,8 @@ function dashboard(m) {
   <section class="chart"><h3>Loss<span>share of packets lost, lower is better</span></h3><div data-plot="loss"></div></section>
   <section class="chart"><h3>Latency<span>ms, lower is better${range ? ". Dot: average under load. Line: idle to the slowest 5%" : ""}</span></h3><div data-plot="latency"></div></section>
   ${m.jitter ? `<section class="chart"><h3>Jitter<span>ms, lower is better</span></h3><div data-plot="jitter"></div></section>` : ""}
-  <section class="chart"><h3>Speed<span>Mb/s, higher is better</span></h3><div data-plot="speed"></div></section>` + numbers(m);
+  <section class="chart"><h3>Speed<span>Mb/s, higher is better</span></h3><div data-plot="speed"></div></section>
+  ${m.ok.some(c => has(c.steady)) ? `<section class="chart"><h3>Steadiness<span>out of 100, higher is better. Low when the speed stalls or pings spike</span></h3><div data-plot="steady"></div></section>` : ""}` + numbers(m);
 }
 function radio(m) {
   if (!m.radio) return hero(m) + `<p class="lead">These results have no signal, link rate or channel use measurements.</p>` + numbers(m);
@@ -300,6 +311,29 @@ function heat(m) {
       <div class="avg" data-tip="${tip(c)}"><div style="width:${c.score * .65}%"></div><span class="num">${r(c.score)}</span></div></div>`).join("")}</div></section>` + numbers(m, true);
 }
 
+/* Steadiness: where the speed stalled, and how badly pings spiked */
+const middle = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+function steadiness(m) {
+  if (!m.ok.some(c => has(c.steady))) return hero(m) + `<p class="lead">These results have nothing to work steadiness out from.</p>` + numbers(m);
+  const share = D.scales.stall, both = m.ok.some(c => c.secUp && c.secDown), any = k => m.ok.some(c => has(c[k]));
+  const n = Math.max(...m.ok.flatMap(c => [c.secDown, c.secUp, c.sec]).filter(Boolean).map(s => s.length));
+  const strip = (c, s, name) => { if (!s) return ""; const mid = middle(s);
+    return `<div class="cells">${s.map((v, i) => `<i class="${v < share * mid ? "x" : ""}" data-tip="${esc(`Channel ${c.ch}, ${name}second ${i + 1}\n${r(v)} Mb/s${v < share * mid ? ", stalled" : ""}\nUsual speed ${r(mid)} Mb/s`)}"></i>`).join("")}</div>`; };
+  const strips = c => c.secUp || c.secDown ? strip(c, c.secDown, "download, ") + strip(c, c.secUp, "upload, ") : strip(c, c.sec, "");
+  return hero(m) + `<p class="lead">A steady channel keeps its speed from second to second and has no slow pings. Steadiness is one of the marks in the score.</p>
+  <section class="chart"><h3>Where the speed stalled<span>each box is one second of a speed test${both ? ". Top row: download. Bottom row: upload" : ""}</span></h3>
+  <p class="key"><span><i style="--c:var(--ink)"></i>Stalled: below ${r(share * 100)}% of that test's usual speed</span><span><i style="--c:var(--grid)"></i>Normal</span></p>
+  <div class="heat"><div class="hrow st head"><span>Channel</span><div><span>Second 1</span><span>Second ${n}</span></div><span class="n">Stalled</span><span class="n">Slowest 5%</span><span class="n">Worst ping</span><span>Steadiness</span></div>
+  ${m.all.map(c => c.error ? `<div class="hrow st"><span class="lab num">${c.ch}</span><span class="bad">No result: ${esc(c.error)}</span></div>`
+    : `<div class="hrow st ${c === m.top ? "b" : ""}"><span class="lab num">${c.ch}${c === m.top ? '<span class="pill">Best</span>' : ""}</span>
+      <div class="strips">${strips(c)}</div>
+      <span class="n num">${has(c.stalled) ? r(c.stalled) + "%" : "–"}</span><span class="n num">${has(c.p95) ? ms(c.p95) + " ms" : "–"}</span><span class="n num">${has(c.pingMax) ? ms(c.pingMax) + " ms" : "–"}</span>
+      <div class="avg" data-tip="${tip(c)}"><div style="width:${(c.steady || 0) * .65}%"></div><span class="num">${r(c.steady)}</span></div></div>`).join("")}</div></section>` + key(m) + `
+  <section class="chart"><h3>Steadiness<span>out of 100, higher is better</span></h3><div data-plot="steady"></div></section>
+  ${any("stalled") ? `<section class="chart"><h3>Seconds stalled<span>share of all speed-test seconds, lower is better</span></h3><div data-plot="stalled"></div></section>` : ""}
+  ${any("p95") ? `<section class="chart"><h3>Ping spikes<span>ms, lower is better. Dot: the slowest 5% of pings. Line: from the average to the worst ping</span></h3><div data-plot="spikes"></div></section>` : ""}` + numbers(m, true);
+}
+
 /* Every test overlaid */
 function overlay(m) {
   return hero(m) + picker(m) + `<div class="two"><section class="chart"><h3>Every test, second by second<span>${m.secName}, Mb/s</span></h3>
@@ -336,14 +370,14 @@ function render() {
   $("notes").hidden = !D.notes.length; $("notes").innerHTML = D.notes.map(n => `<p>${esc(n)}</p>`).join("");
   if (!m.ok.length) { $("view").innerHTML = `<p class="tie">No channel produced a result${m.bad.length ? "." : " yet."}</p>` + noResult(m); return; }
   $("tabs").innerHTML = TABS.map((t, i) => `<button data-tab="${i}" aria-pressed="${i === tab}">${t}</button>`).join("");
-  $("view").innerHTML = [dashboard, scatterView, heat, overlay, radio][tab](m);
+  $("view").innerHTML = [dashboard, scatterView, heat, overlay, steadiness, radio][tab](m);
   const by = k => el => byChannel(el, m, k);
   const draw = { ...Object.fromEntries(Object.keys(KINDS).map(k => [k, by(k)])), scatter: el => scatter(el, m), one: el => oneLine(el, m.top), lines: el => lines(el, m), range: el => range(el, m) };
   redraw = () => document.querySelectorAll("[data-plot]").forEach(el => draw[el.dataset.plot](el));
   redraw();
   history.replaceState(null, "", `#${tab + 1}`);
 }
-function fromHash() { const h = location.hash.match(/^#([1-5])$/); if (h) tab = h[1] - 1; }
+function fromHash() { const h = location.hash.match(/^#([1-6])$/); if (h) tab = h[1] - 1; }
 document.addEventListener("click", e => {
   const b = e.target.closest("button[data-tab], button[data-dir]"); if (!b) return;
   if (b.dataset.dir) dir = b.dataset.dir; else tab = +b.dataset.tab;

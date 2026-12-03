@@ -388,7 +388,9 @@ class TestReport(unittest.TestCase):
         def marks(**kw: float) -> Dict[str, float]:
             return Report.marks(Report.measure(visit(**kw)), 100)
 
-        self.assertEqual({"loss": 100, "latency": 100, "speed": 100, "jitter": 100}, marks())
+        self.assertEqual(
+            {"loss": 100, "latency": 100, "speed": 100, "jitter": 100, "steady": 100}, marks()
+        )
         self.assertAlmostEqual(50, marks(loss=0.5)["loss"])
         self.assertEqual(0, marks(loss=2)["loss"])
         self.assertAlmostEqual(50, marks(latency=27.5)["latency"])
@@ -396,6 +398,32 @@ class TestReport(unittest.TestCase):
         self.assertAlmostEqual(50, marks(jitter=10.5)["jitter"])
         self.assertEqual(0, marks(jitter=25)["jitter"])
         self.assertEqual(50, marks(up=50, down=50)["speed"])
+
+    def test_steadiness(self) -> None:
+        run = visit()
+        self.assertEqual(0, Report.measure(run)["stalled"])
+
+        # One second in eight below half the usual speed
+        run["tcp_down"] = Fake.tcp([100.0, 100.0, 49.0, 100.0], reverse=True)
+        m = Report.measure(run)
+        self.assertEqual(12.5, m["stalled"])
+        self.assertEqual(75, Report.marks(m, 100)["steady"])
+
+        # Ping spikes count as much as stalls
+        m["stalled"], m["p95"] = 0, 110
+        self.assertEqual(75, Report.marks(m, 100)["steady"])
+        m["stalled"], m["p95"] = 40, 500
+        self.assertEqual(0, Report.marks(m, 100)["steady"])
+
+        # Either half is enough on its own
+        m["stalled"], m["p95"] = 12.5, None
+        self.assertEqual(50, Report.marks(m, 100)["steady"])
+
+    def test_steady_channel_beats_faster_stalling_one(self) -> None:
+        stalls = visit(110, 110)
+        stalls["tcp_down"] = Fake.tcp([150.0] * 5 + [10.0] * 3, reverse=True)
+        report = Report.build({36: {"runs": [visit(100, 100)]}, 40: {"runs": [stalls]}})
+        self.assertEqual(36, report["best"])
 
     def test_falls_back_when_a_test_failed(self) -> None:
         run = visit()
@@ -415,7 +443,7 @@ class TestReport(unittest.TestCase):
         report = Report.build(old)
         c = report["channels"][0]
         self.assertEqual({"loss": "tcp", "latency": "tcp", "jitter": None}, c["sources"])
-        self.assertEqual(["latency", "loss", "speed"], sorted(c["marks"]))
+        self.assertEqual(["latency", "loss", "speed", "steady"], sorted(c["marks"]))
         self.assertEqual(20, c["latency"])
         self.assertEqual("no ping", report["channels"][1]["error"])
         self.assertEqual(3, len(report["notes"]))
