@@ -91,6 +91,8 @@ svg text.lbl { fill: var(--ink); font-size: 12px; font-weight: 650; }
 
 .note { background: var(--note); padding: 8px 12px; border-radius: 6px; margin: 16px 0 0; max-width: 76ch; }
 .note p { margin: 0; }
+.seg.dir { margin: 0 0 20px; }
+.seg.dir button { border: 1px solid var(--grid); }
 .how { color: var(--ink2); max-width: 76ch; margin: 8px 0 0; }
 details { margin-top: 20px; border-top: 1px solid var(--grid); padding-top: 12px; }
 summary { cursor: pointer; color: var(--ink2); width: fit-content; }
@@ -127,7 +129,7 @@ summary { cursor: pointer; color: var(--ink2); width: fit-content; }
 <div id="tip" hidden></div>
 <script>
 const D = /*DATA*/;
-const TABS = ["Dashboard", "Speed vs latency", "Heat map", "Every test overlaid"];
+const TABS = ["Dashboard", "Speed vs latency", "Heat map", "Every test overlaid", "Radio"];
 const LOW_LOSS = 0.1;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
@@ -140,14 +142,17 @@ const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "
 const list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 const speeds = c => has(c.down) && has(c.up) ? `${r(c.down)} Mb/s down, ${r(c.up)} up` : `${r(c.speed)} Mb/s`;
 const tip = c => esc(`Channel ${c.ch}\nScore ${r(c.score)} out of 100\nLoss ${pct(c.loss)}\nLatency ${ms(c.latency)} ms${has(c.jitter) ? `\nJitter ${ms(c.jitter)} ms` : ""}\n${speeds(c)}`);
-let tab = 0, redraw = () => {};
+let tab = 0, dir = "down", redraw = () => {};
+// The second-by-second speeds to show: download, unless upload was picked or is all there is
+const sec = c => (dir === "up" ? c.secUp : c.secDown) || c.sec;
 
 function prep(all) {
   const ok = all.filter(c => !c.error), bad = all.filter(c => c.error);
   if (!ok.length) return { all, ok, bad };
   return { all, ok, bad, top: ok.find(c => c.ch === D.best), close: D.close, ranked: [...ok].sort((a, b) => b.score - a.score),
     jitter: ok.some(c => has(c.jitter)), both: ok.some(c => has(c.down) && has(c.up)), rounds: Math.max(...ok.map(c => c.runs)),
-    secName: ok.every(c => c.secOf === "down") ? "Download speed" : ok.every(c => c.secOf === "up") ? "Upload speed" : "Speed" };
+    radio: ok.some(c => has(c.signal) || has(c.linkRate) || has(c.busy)), pick: ok.some(c => c.secUp && c.secDown),
+    secName: ok.every(c => c.secUp && c.secDown) ? (dir === "up" ? "Upload speed" : "Download speed") : ok.every(c => c.secOf === "down") ? "Download speed" : ok.every(c => c.secOf === "up") ? "Upload speed" : "Speed" };
 }
 function ticks(lo, hi, n = 4) {
   const raw = (hi - lo || 1) / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(m => m * p).find(s => s >= raw - 1e-12);
@@ -172,6 +177,7 @@ const noResult = m => m.bad.map(c => `<p class="bad">Channel ${c.ch} has no resu
 function numbers(m, skipBad) {
   const s = D.scales, marks = m.jitter ? "four" : "three";
   const cols = [["Score", c => r(c.score) + (c.runs > 1 ? ` (${r(c.scoreMin)} to ${r(c.scoreMax)})` : "")], ["Loss", c => pct(c.loss)], ["Latency, ms", c => ms(c.latency)], ["Idle latency", c => ms(c.idle)], ["Slowest 5%", c => ms(c.p95)],
+    ["Worst ping", c => ms(c.pingMax)], ["Ping loss", c => pct(c.pingLoss)],
     ["Jitter, ms", c => ms(c.jitter)], ["Download, Mb/s", c => r(c.down)], ["Upload", c => r(c.up)], ["Latency at full speed", c => ms(c.tcpRtt)], ["TCP packets resent", c => r(c.retr)],
     ["Signal, dBm", c => r(c.signal)], ["Link rate, Mb/s", c => r(c.linkRate)], ["Channel in use by others", c => has(c.busy) ? r(c.busy) + "%" : "–"], ["Rounds", c => c.runs + (c.failed ? ` (${c.failed} failed)` : "")]]
     .filter(([, f]) => m.ok.some(c => f(c) !== "–"));
@@ -181,41 +187,68 @@ function numbers(m, skipBad) {
   <details><summary>Show the numbers</summary><div class="wrap"><table class="nums num"><thead><tr><th class="l">Channel</th>${cols.map(([t]) => `<th>${t}</th>`).join("")}</tr></thead><tbody>
   ${m.ranked.map(c => `<tr class="${c === m.top ? "b" : ""}"><td class="l">${c.ch}${c === m.top ? " (best)" : ""}</td>${cols.map(([, f]) => `<td>${f(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${problems}</details>`;
 }
+const picker = m => m.pick ? `<div class="seg dir" role="group" aria-label="Direction"><button data-dir="down" aria-pressed="${dir === "down"}">Download</button><button data-dir="up" aria-pressed="${dir === "up"}">Upload</button></div>` : "";
 const key = (m, more = "") => `<p class="key"><span><i style="--c:var(--accent)"></i>Channel ${m.top.ch}, the best</span><span><i style="--c:var(--rest)"></i>Other channels</span>${more}</p>`;
 
-/* Dashboard: one chart per measurement, all on the same channel axis */
+/* Charts with one mark per channel, all on the same channel axis */
+const radioTip = c => esc(`Channel ${c.ch}\nSignal ${r(c.signal)} dBm\nLink rate ${r(c.linkRate)} Mb/s\nIn use by others ${has(c.busy) ? r(c.busy) + "%" : "–"}\nLatency idle ${ms(c.idle)} ms, at full speed ${ms(c.tcpRtt)} ms`);
+const KINDS = {
+  score: { val: c => c.score, lab: r, ticks: [0, 25, 50, 75, 100], h: 220 },
+  loss: { val: c => c.loss, pair: ["lossDown", "lossUp"], lab: pct, f: v => num(v) + "%", floor: .1 },
+  latency: { val: c => c.latency, range: c => [c.idle, c.p95] },
+  jitter: { val: c => c.jitter, pair: ["jitterDown", "jitterUp"], lab: ms },
+  speed: { val: c => c.speed, pair: ["down", "up"], lab: r },
+  signal: { val: c => c.signal, dot: true, lab: r, tip: radioTip },
+  linkRate: { val: c => c.linkRate, lab: r, tip: radioTip },
+  busy: { val: c => c.busy, lab: v => r(v) + "%", f: v => num(v) + "%", floor: 10, tip: radioTip },
+  tcpRtt: { val: c => c.tcpRtt, range: c => [c.idle, null], tip: radioTip },
+};
+const paired = (m, kind) => { const p = KINDS[kind].pair; return !!p && m.ok.some(c => has(c[p[0]]) && has(c[p[1]])); };
 function dashboard(m) {
-  const range = m.ok.some(c => has(c.idle) || has(c.p95));
-  return hero(m) + key(m) + `
+  const range = m.ok.some(c => has(c.idle) || has(c.p95)), split = ["loss", "jitter", "speed"].some(k => paired(m, k));
+  return hero(m) + key(m, split ? `<span><i style="--c:var(--ink2)"></i>Solid: download</span><span><i style="--c:var(--ink2);opacity:.5"></i>Lighter: upload</span>` : "") + `
   <section class="chart"><h3>Score<span>out of 100, higher is better${m.rounds > 1 ? ". Thin line: lowest to highest round" : ""}</span></h3><div data-plot="score"></div></section>
   <section class="chart"><h3>Loss<span>share of packets lost, lower is better</span></h3><div data-plot="loss"></div></section>
   <section class="chart"><h3>Latency<span>ms, lower is better${range ? ". Dot: average under load. Line: idle to the slowest 5%" : ""}</span></h3><div data-plot="latency"></div></section>
   ${m.jitter ? `<section class="chart"><h3>Jitter<span>ms, lower is better</span></h3><div data-plot="jitter"></div></section>` : ""}
-  <section class="chart"><h3>Speed<span>Mb/s, higher is better${m.both ? ". Solid: download. Lighter: upload" : ""}</span></h3><div data-plot="speed"></div></section>` + numbers(m);
+  <section class="chart"><h3>Speed<span>Mb/s, higher is better</span></h3><div data-plot="speed"></div></section>` + numbers(m);
+}
+function radio(m) {
+  if (!m.radio) return hero(m) + `<p class="lead">These results have no signal, link rate or channel use measurements.</p>` + numbers(m);
+  const any = k => m.ok.some(c => has(c[k]));
+  return hero(m) + key(m) + `<p class="lead">These do not count toward the score. They help explain it: a weak signal or a channel busy with other networks usually means more loss and less speed.</p>
+  ${any("signal") ? `<section class="chart"><h3>Signal<span>dBm, closer to zero is stronger</span></h3><div data-plot="signal"></div></section>` : ""}
+  ${any("linkRate") ? `<section class="chart"><h3>Link rate<span>Mb/s the radios agreed on, higher is better</span></h3><div data-plot="linkRate"></div></section>` : ""}
+  ${any("busy") ? `<section class="chart"><h3>Channel in use by others<span>share of air time, lower is better</span></h3><div data-plot="busy"></div></section>` : ""}
+  ${any("tcpRtt") ? `<section class="chart"><h3>Latency at full speed<span>ms, lower is better. Dot: during the speed test. Line: up from idle</span></h3><div data-plot="tcpRtt"></div></section>` : ""}` + numbers(m);
 }
 function byChannel(el, m, kind) {
-  const W = el.clientWidth, H = kind === "score" ? 220 : 170, L = 52, T = 22, B = 24, cs = m.all, bw = (W - L) / cs.length, x = i => L + bw * (i + .5), cw = Math.max(4, Math.min(24, bw - 2));
-  const top = { score: 100, loss: Math.max(.1, ...m.ok.map(c => c.loss)), latency: Math.max(1, ...m.ok.map(c => Math.max(c.latency, c.p95 || 0))), jitter: Math.max(1, ...m.ok.map(c => c.jitter || 0)), speed: Math.max(1, ...m.ok.map(c => Math.max(c.speed, c.down || 0, c.up || 0))) }[kind];
-  const f = kind === "loss" ? v => num(v) + "%" : num, lf = { score: r, loss: pct, jitter: ms }[kind];
-  const tk = kind === "score" ? [0, 25, 50, 75, 100] : ticks(0, top), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
-  let s = grid(tk, y, L, W, f), hit = "";
+  const K = KINDS[kind], pair = paired(m, kind) ? K.pair : null, lab = K.lab || ms;
+  const W = el.clientWidth, H = K.h || 170, L = 52, T = 22, B = 24, cs = m.all, bw = (W - L) / cs.length, x = i => L + bw * (i + .5), cw = Math.max(4, Math.min(24, bw - 2));
+  const all = m.ok.flatMap(c => [K.val(c), ...(pair ? [c[pair[0]], c[pair[1]]] : []), ...(K.range ? K.range(c) : [])]).filter(has);
+  const tk = K.ticks || (K.dot ? ticks(Math.min(...all), Math.max(...all)) : ticks(0, Math.max(K.floor || 1, ...all)));
+  const lo = tk[0], max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - (v - lo) / (max - lo));
+  let s = grid(tk, y, L, W, K.f || num), hit = "";
   cs.forEach((c, i) => {
-    const best = c === m.top, col = `var(--${best ? "accent" : "rest"})`, bar = (cx, w, v, o = 1) => v > 0 ? `<path d="${column(cx - w / 2, w, Math.min(y(v), y(0) - 1), y(0))}" fill="${col}" opacity="${o}"/>` : "";
+    const best = c === m.top, col = `var(--${best ? "accent" : "rest"})`, v = c.error ? null : K.val(c);
+    const bar = (cx, w, n, o = 1) => n > 0 ? `<path d="${column(cx - w / 2, w, Math.min(y(n), y(0) - 1), y(0))}" fill="${col}" opacity="${o}"/>` : "";
+    const dot = n => `<circle cx="${x(i)}" cy="${y(n)}" r="5.5" fill="${col}" stroke="var(--page)" stroke-width="2"/>`;
+    const label = (at, text) => best ? `<text class="lbl" x="${x(i)}" y="${y(at) - (K.dot ? 11 : 6)}" text-anchor="middle">${text}</text>` : "";
     if (bw >= 26 || i % 2 === 0) s += `<text ${best ? 'class="lbl"' : ""} x="${x(i)}" y="${H - 6}" text-anchor="middle">${c.ch}</text>`;
-    if (c.error || !has(c[kind])) s += `<text x="${x(i)}" y="${y(0) - 6}" text-anchor="middle">&ndash;</text>`;
-    else if (kind === "latency") {
-      const lo = has(c.idle) ? Math.min(c.idle, c.latency) : c.latency, hi = has(c.p95) ? Math.max(c.p95, c.latency) : c.latency;
-      s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(lo)}" y2="${y(hi)}" stroke="${col}" stroke-width="2" stroke-linecap="round"/><circle cx="${x(i)}" cy="${y(c.latency)}" r="5.5" fill="${col}" stroke="var(--page)" stroke-width="2"/>`;
-    } else if (kind === "speed" && has(c.down) && has(c.up)) {
-      const w = Math.max(3, Math.min(14, (bw - 6) / 2));
-      s += bar(x(i) - w / 2 - 1, w, c.down) + bar(x(i) + w / 2 + 1, w, c.up, .5);
-      if (best) s += `<text class="lbl" x="${x(i)}" y="${y(Math.max(c.down, c.up)) - 6}" text-anchor="middle">${r(c.down)} / ${r(c.up)}</text>`;
+    if (!has(v)) s += `<text x="${x(i)}" y="${y(lo) - 6}" text-anchor="middle">&ndash;</text>`;
+    else if (K.range) {
+      const ends = [v, ...K.range(c).filter(has)];
+      s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(Math.min(...ends))}" y2="${y(Math.max(...ends))}" stroke="${col}" stroke-width="2" stroke-linecap="round"/>` + dot(v);
+    } else if (K.dot) s += dot(v) + label(v, lab(v));
+    else if (pair && has(c[pair[0]]) && has(c[pair[1]])) {
+      const w = Math.max(3, Math.min(14, (bw - 6) / 2)), a = c[pair[0]], b = c[pair[1]];
+      s += bar(x(i) - w / 2 - 1, w, a) + bar(x(i) + w / 2 + 1, w, b, .5) + label(Math.max(a, b), `${lab(a)} / ${lab(b)}`);
     } else {
-      s += bar(x(i), cw, c[kind]);
+      s += bar(x(i), cw, v);
       if (kind === "score" && c.runs > 1) s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.scoreMin)}" y2="${y(c.scoreMax)}" stroke="var(--ink)" stroke-width="1.5"/>`;
-      if (best) s += `<text class="lbl" x="${x(i)}" y="${y(kind === "score" ? c.scoreMax : c[kind]) - 6}" text-anchor="middle">${(lf || r)(c[kind])}</text>`;
+      s += label(kind === "score" ? c.scoreMax : v, lab(v));
     }
-    hit += `<g class="hit" data-tip="${c.error ? esc(`Channel ${c.ch}\nNo result: ${c.error}`) : tip(c)}"><rect x="${L + bw * i}" y="${T - 8}" width="${bw}" height="${H - T + 8}"/></g>`;
+    hit += `<g class="hit" data-tip="${c.error ? esc(`Channel ${c.ch}\nNo result: ${c.error}`) : (K.tip || tip)(c)}"><rect x="${L + bw * i}" y="${T - 8}" width="${bw}" height="${H - T + 8}"/></g>`;
   });
   svg(el, W, H, `${kind} for each channel`, s + hit);
 }
@@ -245,52 +278,52 @@ function scatter(el, m) {
   svg(el, W, H, "Speed against latency for each channel", s);
 }
 function oneLine(el, c) {
-  const W = el.clientWidth, H = 180, L = 52, B = 22, T = 8, n = c.sec.length, w = (W - L) / n, x = i => L + w * (i + .5);
-  const tk = ticks(0, Math.max(...c.sec), 3), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
-  const pts = c.sec.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+  const W = el.clientWidth, H = 180, L = 52, B = 22, T = 8, n = sec(c).length, w = (W - L) / n, x = i => L + w * (i + .5);
+  const tk = ticks(0, Math.max(...sec(c)), 3), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
+  const pts = sec(c).map((v, i) => `${x(i)},${y(v)}`).join(" ");
   let s = grid(tk, y, L, W) + `<polygon points="${x(0)},${y(0)} ${pts} ${x(n - 1)},${y(0)}" fill="var(--wash)"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
   s += `<text x="${x(0)}" y="${H - 4}" text-anchor="middle">1 s</text><text x="${x(n - 1)}" y="${H - 4}" text-anchor="middle">${n} s</text>`;
-  c.sec.forEach((v, i) => s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\n${r(v)} Mb/s`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`);
+  sec(c).forEach((v, i) => s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\n${r(v)} Mb/s`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`);
   svg(el, W, H, `Channel ${c.ch} speed each second`, s);
 }
 
 /* Heat map */
 function heat(m) {
-  const peak = Math.max(...m.ok.flatMap(c => c.sec)), n = Math.max(...m.ok.map(c => c.sec.length));
-  return hero(m) + `<section class="chart"><h3>${m.secName} in every second of every test</h3>
+  const peak = Math.max(...m.ok.flatMap(c => sec(c))), n = Math.max(...m.ok.map(c => sec(c).length));
+  return hero(m) + picker(m) + `<section class="chart"><h3>${m.secName} in every second of every test</h3>
   <p class="scale"><span>0</span><i></i><span>${r(peak)} Mb/s</span></p>
   <div class="heat"><div class="hrow head"><span>Channel</span><div><span>Second 1</span><span>Second ${n}</span></div><span class="n">Mb/s</span><span class="n">ms</span><span class="n">Jitter</span><span class="n">Loss</span><span>Score</span></div>
   ${m.all.map(c => c.error ? `<div class="hrow"><span class="lab num">${c.ch}</span><span class="bad">No result: ${esc(c.error)}</span></div>`
     : `<div class="hrow ${c === m.top ? "b" : ""}"><span class="lab num">${c.ch}${c === m.top ? '<span class="pill">Best</span>' : ""}</span>
-      <div class="cells">${c.sec.map((v, i) => `<i style="--p:${(v / peak * 100).toFixed(1)}%" data-tip="${esc(`Channel ${c.ch}, second ${i + 1}\n${r(v)} Mb/s`)}"></i>`).join("")}</div>
+      <div class="cells">${sec(c).map((v, i) => `<i style="--p:${(v / peak * 100).toFixed(1)}%" data-tip="${esc(`Channel ${c.ch}, second ${i + 1}\n${r(v)} Mb/s`)}"></i>`).join("")}</div>
       <span class="n num">${r(c.speed)}</span><span class="n num">${ms(c.latency)}</span><span class="n num">${ms(c.jitter)}</span><span class="n num">${pct(c.loss)}</span>
       <div class="avg" data-tip="${tip(c)}"><div style="width:${c.score * .65}%"></div><span class="num">${r(c.score)}</span></div></div>`).join("")}</div></section>` + numbers(m, true);
 }
 
 /* Every test overlaid */
 function overlay(m) {
-  return hero(m) + `<div class="two"><section class="chart"><h3>Every test, second by second<span>${m.secName}, Mb/s</span></h3>
+  return hero(m) + picker(m) + `<div class="two"><section class="chart"><h3>Every test, second by second<span>${m.secName}, Mb/s</span></h3>
   <p class="key"><span><i class="ln" style="--c:var(--accent)"></i>Channel ${m.top.ch}, the best</span><span><i class="ln" style="--c:var(--rest)"></i>Other channels</span></p><div data-plot="lines"></div></section>
   <section class="chart"><h3>How steady each channel was<span>Mb/s, best score first</span></h3>
   <p class="key"><span><i style="--c:var(--rest);width:16px;height:6px"></i>Slowest to fastest second</span><span><i class="dot" style="--c:var(--ink2)"></i>Average</span></p><div data-plot="range"></div></section></div>` + numbers(m);
 }
 function lines(el, m) {
-  const W = el.clientWidth, H = Math.min(420, Math.max(280, W * .6)), L = 52, T = 12, B = 24, R = 84, n = Math.max(...m.ok.map(c => c.sec.length)), w = (W - L - R) / n, x = i => L + w * (i + .5);
-  const tk = ticks(0, Math.max(...m.ok.flatMap(c => c.sec))), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
-  const pl = (c, a) => `<polyline points="${c.sec.map((v, i) => `${x(i)},${y(v)}`).join(" ")}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${a}/>`;
+  const W = el.clientWidth, H = Math.min(420, Math.max(280, W * .6)), L = 52, T = 12, B = 24, R = 84, n = Math.max(...m.ok.map(c => sec(c).length)), w = (W - L - R) / n, x = i => L + w * (i + .5);
+  const tk = ticks(0, Math.max(...m.ok.flatMap(c => sec(c)))), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
+  const pl = (c, a) => `<polyline points="${sec(c).map((v, i) => `${x(i)},${y(v)}`).join(" ")}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${a}/>`;
   let s = grid(tk, y, L, W - R) + `<text x="${x(0)}" y="${H - 6}" text-anchor="middle">1 s</text><text x="${x(n - 1)}" y="${H - 6}" text-anchor="middle">${n} s</text>`;
   m.ok.forEach(c => { if (c !== m.top) s += pl(c, 'stroke="var(--rest)" stroke-width="1.5" opacity=".75"'); });
-  const t = m.top, e = t.sec.length - 1;
-  s += pl(t, 'stroke="var(--page)" stroke-width="6"') + pl(t, 'stroke="var(--accent)" stroke-width="2.5"') + `<circle cx="${x(e)}" cy="${y(t.sec[e])}" r="5.5" fill="var(--accent)" stroke="var(--page)" stroke-width="2"/><text class="lbl" x="${x(e) + 10}" y="${y(t.sec[e]) + 4}">Channel ${t.ch}</text>`;
-  for (let i = 0; i < n; i++) { const vs = m.ok.map(c => c.sec[i]).filter(v => v != null);
-    s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\nChannel ${t.ch}: ${r(t.sec[i] || 0)} Mb/s\nAll channels: ${r(Math.min(...vs))} to ${r(Math.max(...vs))} Mb/s`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`; }
+  const t = m.top, e = sec(t).length - 1;
+  s += pl(t, 'stroke="var(--page)" stroke-width="6"') + pl(t, 'stroke="var(--accent)" stroke-width="2.5"') + `<circle cx="${x(e)}" cy="${y(sec(t)[e])}" r="5.5" fill="var(--accent)" stroke="var(--page)" stroke-width="2"/><text class="lbl" x="${x(e) + 10}" y="${y(sec(t)[e]) + 4}">Channel ${t.ch}</text>`;
+  for (let i = 0; i < n; i++) { const vs = m.ok.map(c => sec(c)[i]).filter(v => v != null);
+    s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\nChannel ${t.ch}: ${r(sec(t)[i] || 0)} Mb/s\nAll channels: ${r(Math.min(...vs))} to ${r(Math.max(...vs))} Mb/s`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`; }
   svg(el, W, H, "Speed each second for every channel", s);
 }
 function range(el, m) {
-  const cs = m.ranked, W = el.clientWidth, row = 24, T = 4, B = 24, L = 40, R = 44, H = T + cs.length * row + B, avg = c => c.sec.reduce((a, b) => a + b, 0) / c.sec.length;
-  const tk = ticks(0, Math.max(...cs.flatMap(c => c.sec)), 3), max = tk[tk.length - 1], x = v => L + (W - L - R) * v / max;
+  const cs = m.ranked, W = el.clientWidth, row = 24, T = 4, B = 24, L = 40, R = 44, H = T + cs.length * row + B, avg = c => sec(c).reduce((a, b) => a + b, 0) / sec(c).length;
+  const tk = ticks(0, Math.max(...cs.flatMap(c => sec(c))), 3), max = tk[tk.length - 1], x = v => L + (W - L - R) * v / max;
   let s = tk.map((v, i) => `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}" stroke="var(--${i ? "grid" : "axis"})"/><text x="${x(v)}" y="${H - 6}" text-anchor="middle">${num(v)}</text>`).join("");
-  cs.forEach((c, i) => { const y = T + row * (i + .5), best = c === m.top, lo = Math.min(...c.sec), hi = Math.max(...c.sec), mid = avg(c);
+  cs.forEach((c, i) => { const y = T + row * (i + .5), best = c === m.top, lo = Math.min(...sec(c)), hi = Math.max(...sec(c)), mid = avg(c);
     s += `<text ${best ? 'class="lbl"' : ""} x="${L - 10}" y="${y + 4}" text-anchor="end">${c.ch}</text><line x1="${x(lo)}" x2="${x(hi)}" y1="${y}" y2="${y}" stroke="var(--${best ? "accent" : "rest"})" stroke-width="6" stroke-linecap="round" opacity="${best ? .4 : .55}"/>
     <circle cx="${x(mid)}" cy="${y}" r="5.5" fill="var(--${best ? "accent" : "ink2"})" stroke="var(--page)" stroke-width="2"/><text ${best ? 'class="lbl"' : ""} x="${W - R + 10}" y="${y + 4}">${r(mid)}</text>
     <g class="hit" data-tip="${esc(`Channel ${c.ch}\nAverage ${r(mid)} Mb/s\nSlowest second ${r(lo)}\nFastest second ${r(hi)}`)}"><rect x="0" y="${y - row / 2}" width="${W}" height="${row}"/></g>`; });
@@ -303,18 +336,19 @@ function render() {
   $("notes").hidden = !D.notes.length; $("notes").innerHTML = D.notes.map(n => `<p>${esc(n)}</p>`).join("");
   if (!m.ok.length) { $("view").innerHTML = `<p class="tie">No channel produced a result${m.bad.length ? "." : " yet."}</p>` + noResult(m); return; }
   $("tabs").innerHTML = TABS.map((t, i) => `<button data-tab="${i}" aria-pressed="${i === tab}">${t}</button>`).join("");
-  $("view").innerHTML = [dashboard, scatterView, heat, overlay][tab](m);
+  $("view").innerHTML = [dashboard, scatterView, heat, overlay, radio][tab](m);
   const by = k => el => byChannel(el, m, k);
-  const draw = { score: by("score"), loss: by("loss"), latency: by("latency"), jitter: by("jitter"), speed: by("speed"), scatter: el => scatter(el, m), one: el => oneLine(el, m.top), lines: el => lines(el, m), range: el => range(el, m) };
+  const draw = { ...Object.fromEntries(Object.keys(KINDS).map(k => [k, by(k)])), scatter: el => scatter(el, m), one: el => oneLine(el, m.top), lines: el => lines(el, m), range: el => range(el, m) };
   redraw = () => document.querySelectorAll("[data-plot]").forEach(el => draw[el.dataset.plot](el));
   redraw();
   history.replaceState(null, "", `#${tab + 1}`);
 }
-function fromHash() { const h = location.hash.match(/^#([1-4])$/); if (h) tab = h[1] - 1; }
+function fromHash() { const h = location.hash.match(/^#([1-5])$/); if (h) tab = h[1] - 1; }
 document.addEventListener("click", e => {
-  const b = e.target.closest("button[data-tab]"); if (!b) return;
-  tab = +b.dataset.tab; render();
-  document.querySelector(`[data-tab="${tab}"]`).focus();
+  const b = e.target.closest("button[data-tab], button[data-dir]"); if (!b) return;
+  if (b.dataset.dir) dir = b.dataset.dir; else tab = +b.dataset.tab;
+  render();
+  document.querySelector(b.dataset.dir ? `[data-dir="${dir}"]` : `[data-tab="${tab}"]`).focus();
 });
 function show(el, x, y) {
   const t = $("tip"); t.textContent = el.dataset.tip; t.hidden = false;

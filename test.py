@@ -374,6 +374,8 @@ class TestReport(unittest.TestCase):
         self.assertEqual(2, m["idle"])
         self.assertEqual((-50.0, 866.6), (m["signal"], m["linkRate"]))
         self.assertEqual([200.0] * 4, m["sec"])
+        self.assertEqual(([100.0] * 4, [200.0] * 4), (m["secUp"], m["secDown"]))
+        self.assertEqual(0, m["pingLoss"])
         expected = {"loss": "udp", "latency": "ping under load", "jitter": "udp"}
         self.assertEqual(expected, m["sources"])
 

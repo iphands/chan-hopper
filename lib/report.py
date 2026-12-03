@@ -27,6 +27,9 @@ SOURCES: Dict[str, List[str]] = {
     "jitter": ["udp", "ping"],
 }
 
+# What is shown from one visit as it is, not as the median of them all
+SERIES = ("sec", "secOf", "secUp", "secDown")
+
 Run = Dict[str, Any]
 
 
@@ -129,7 +132,10 @@ class Report:
             "signal": run.get("link", {}).get("signal"),
             "linkRate": run.get("link", {}).get("tx_rate"),
             "busy": run.get("radio", {}).get("busy_others"),
+            "pingLoss": loss[1],
             "sec": series["sec"],
+            "secUp": up.get("sec"),
+            "secDown": down.get("sec"),
             "secOf": "down" if down else "up",
             "sources": {
                 "loss": SOURCES["loss"][first(loss)],
@@ -176,14 +182,15 @@ class Report:
 
         c: Run = {"ch": chan, "rounds": ok, "failed": len(measured) - len(ok)}
         for key, value in ok[0].items():
-            if key in ("sec", "secOf", "sources", "problems"):
+            if key in SERIES + ("sources", "problems"):
                 continue
             have = [m[key] for m in ok if m[key] is not None]
             c[key] = statistics.median(have) if have else None
 
         # Show the second-by-second speeds of the most typical visit
         typical = min(ok, key=lambda m: abs(m["speed"] - c["speed"]))
-        c["sec"], c["secOf"], c["sources"] = typical["sec"], typical["secOf"], typical["sources"]
+        for key in SERIES + ("sources",):
+            c[key] = typical[key]
         c["problems"] = sorted({f"{k}: {v}" for m in ok for k, v in m["problems"].items()})
         return c
 
