@@ -2,7 +2,6 @@
 debug:
 	python main.py test-from-client \
 	  --debug true \
-	  --time 1 \
 	  --iperf-host noir.lan \
 	  --unifi-host unifi-controller.noir.lan \
 	  --ap-id 5de8531246e0fb00f79da35c \

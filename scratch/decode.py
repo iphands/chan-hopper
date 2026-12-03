@@ -2,18 +2,28 @@ import json
 import sys
 import os
 
+from typing import Any, Dict, Iterator, Tuple
+
 
 def mbps(n: int) -> str:
     return "{:.2f}".format(n / 1000 / 1000)
+
+
+def rows(o: Dict[str, Any]) -> Iterator[Tuple[str, Any]]:
+    """Every upload speed test in a results file, old format or new."""
+    for chan, data in o.items():
+        if "end" in data:
+            yield chan, data
+        for run in data.get("runs", []):
+            if "end" in run.get("tcp_up", {}):
+                yield chan, run["tcp_up"]
 
 
 # print("chan, sent, recv, max_rtt, min_rtt, mean_rtt, retrans")
 def process(fname: str, dt: str = "") -> None:
     with open(fname, "r") as f:
         o = json.loads(f.read())
-        for chan, data in o.items():
-            if "end" not in data:
-                continue
+        for chan, data in rows(o):
 
             zeros = 0
             for i in data["intervals"]:

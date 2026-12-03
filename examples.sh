@@ -23,3 +23,27 @@ echo "python main.py test-from-client \
   --ap-id 5de8531246e0fb00f79da35c \
   --mode 5 \
   --nm-uuid a04d7a33-fb6d-418c-bf4f-0e640e390e1e"
+
+echo
+echo "-- Quick check of two channels, no radar wait"
+echo "python main.py test-from-client \
+  --iperf-host rpi3.lan \
+  --unifi-host unifi-controller.noir.lan \
+  --ap-id 5de8531246e0fb00f79da35c \
+  --mode 5 \
+  --nm-uuid a04d7a33-fb6d-418c-bf4f-0e640e390e1e \
+  --channels 36,149 --time 10 --udp-time 5"
+
+echo
+echo "-- Full scan, every channel twice"
+echo "python main.py test-from-client \
+  --iperf-host rpi3.lan \
+  --unifi-host unifi-controller.noir.lan \
+  --ap-id 5de8531246e0fb00f79da35c \
+  --mode 5 \
+  --nm-uuid a04d7a33-fb6d-418c-bf4f-0e640e390e1e \
+  --rounds 2"
+
+echo
+echo "-- Rebuild a report"
+echo "python main.py report results/results.<start>.json"
