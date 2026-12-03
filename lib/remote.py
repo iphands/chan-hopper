@@ -12,16 +12,19 @@ class Remote:
 
     def wait_for_chan(self, desired_chan: int) -> bool:
         Say.start("Waiting for channel switch")
+        if self.debug:
+            Say.end()
+            return True
+
         retried = False
         for i in range(0, 100):
+            client = paramiko.client.SSHClient()
             try:
-                client = paramiko.client.SSHClient()
                 client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-                client.connect(self.host, username="root")
+                client.connect(self.host, username="root", timeout=10)
                 cmd = f"iw {self.dev} info | fgrep channel | awk '{{print $2}}'"
-                _stdin, _stdout, _stderr = client.exec_command(cmd)
+                _stdin, _stdout, _stderr = client.exec_command(cmd, timeout=10)
                 chan = int(_stdout.read().decode())
-                client.close()
                 if chan == desired_chan:
                     if retried:
                         Say.mid(" ")
@@ -31,9 +34,12 @@ class Remote:
                 Say.mid(".")
                 time.sleep(1)
                 retried = True
-            except Exception as e:
+            except Exception:
                 Say.mid(".")
                 time.sleep(1)
                 retried = True
+            finally:
+                client.close()
 
+        Say.end(" WARN: wait_for_chan failed!")
         return False

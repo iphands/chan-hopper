@@ -38,5 +38,5 @@ class Utils:
         return channels_two, channels_five
 
     @staticmethod
-    def mbps(n: int) -> str:
+    def mbps(n: float) -> str:
         return "{:.2f} Mbs".format(n / 1000 / 1000)

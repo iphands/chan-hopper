@@ -1,22 +1,37 @@
+import json
+import os
 import requests
 import urllib3
-import json
 
 from .utils import Say
 
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Union
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+# A channel number, or "auto"
+Channel = Union[int, str]
+
+TIMEOUT = 15
+
+
+class ClientError(Exception):
+    pass
+
+
+class Unreachable(ClientError):
+    pass
 
 
 class Client:
     def __init__(self, host: str, ap_id: str = "", debug: bool = False) -> None:
-        self.rerun_auth_msg: str = "Rerun with --auth param to store temp auth tokens"
+        self.rerun_auth_msg: str = "run the auth command to store temp auth tokens"
         self.ap_id = ap_id
         self.host = host
         self.base_url = f"https://{host}"
         self.debug = debug
+        self.auth_file: Path = Path.home() / ".config" / "chan-hopper.json"
 
         self.cookies: Dict[str, str] = {}
 
@@ -33,18 +48,25 @@ class Client:
             "sec-fetch-mode": "cors",
             "sec-fetch-site": "same-origin",
             "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-            "x-csrf-token": "vl43nTFWqzFAI4nqLJ0WnwS4B6q43xwC",
         }
 
     def init(self) -> bool:
+        if self.debug:
+            return True
+
         Say.start("Loading auth")
         try:
-            with open(f"{Path.home()}/.config/chan-hopper.json", "r") as f:
-                self.cookies = json.loads(f.read())
-                Say.end()
-        except:
+            self.cookies = json.loads(self.auth_file.read_text())
+        except (OSError, ValueError):
+            self.cookies = {}
+
+        if not self.cookies:
             Say.err(f"Unable to load auth config, {self.rerun_auth_msg}")
             return False
+
+        if "csrf_token" in self.cookies:
+            self.headers["x-csrf-token"] = self.cookies["csrf_token"]
+        Say.end()
         return True
 
     def get_url(self, frag: str) -> str:
@@ -53,47 +75,6 @@ class Client:
             sep = "/"
         return f"{self.base_url}{sep}{frag}"
 
-    def get_settings_data(self, chan_two: int, chan_five: int) -> Dict[str, Any]:
-        json_data = {
-            "atf_enabled": False,
-            "mesh_sta_vap_enabled": False,
-            "radio_table": [
-                {
-                    "name": "ra0",
-                    "ht": "20",
-                    "channel": chan_two,
-                    "tx_power_mode": "high",
-                    "vwire_enabled": False,
-                    "min_rssi_enabled": False,
-                    "hard_noise_floor_enabled": False,
-                    "antenna_gain": 6,
-                    "sens_level_enabled": False,
-                    "radio": "ng",
-                },
-                {
-                    "name": "rai0",
-                    "ht": "80",
-                    "channel": chan_five,
-                    "tx_power_mode": "high",
-                    "vwire_enabled": False,
-                    "min_rssi_enabled": False,
-                    "hard_noise_floor_enabled": True,
-                    "antenna_gain": 6,
-                    "sens_level_enabled": False,
-                    "radio": "na",
-                },
-            ],
-            "mesh_uplink_1": "",
-            "mesh_uplink_2": "",
-            "name": "",
-            "config_network": {
-                "type": "dhcp",
-                "bonding_enabled": False,
-            },
-        }
-
-        return json_data
-
     def post(self, frag: str, data: Dict[str, Any]) -> requests.Response:
         res = requests.post(
             self.get_url(frag),
@@ -101,6 +82,7 @@ class Client:
             headers=self.headers,
             json=data,
             verify=False,
+            timeout=TIMEOUT,
         )
         return res
 
@@ -111,6 +93,7 @@ class Client:
             headers=self.headers,
             json=data,
             verify=False,
+            timeout=TIMEOUT,
         )
         return res
 
@@ -120,36 +103,61 @@ class Client:
             cookies=self.cookies,
             headers=self.headers,
             verify=False,
+            timeout=TIMEOUT,
         )
         return res
 
-    def get_current_chans(self) -> Tuple[int, int]:
-        if self.debug:
-            return 2, 124
+    def check(self, res: requests.Response) -> Dict[str, Any]:
+        """Return the decoded body, or raise ClientError if the controller refused."""
+        try:
+            body = res.json()
+        except ValueError:
+            body = {}
 
-        Say.start(f"Getting current channels from controller ({self.host})")
+        meta = body.get("meta", {})
+        if res.status_code != 200 or meta.get("rc", "ok") != "ok":
+            msg = f"controller returned {res.status_code} {meta.get('msg', '')}".strip()
+            if res.status_code in (401, 403):
+                msg = f"{msg}, {self.rerun_auth_msg}"
+            raise ClientError(msg)
+        return body
 
-        res = self.get("/api/s/default/stat/device")
-        if res.status_code != 200:
-            Say.err(f"Unable to auth to controller, {self.rerun_auth_msg}")
-            assert False
+    def get_radio_table(self) -> List[Dict[str, Any]]:
+        try:
+            body = self.check(self.get("/api/s/default/stat/device"))
+        except requests.RequestException as e:
+            raise Unreachable(f"could not reach controller: {e}") from e
 
-        Say.end()
-
-        o = res.json()
-        for d in o["data"]:
+        for d in body.get("data", []):
             if d["_id"] == self.ap_id:
-                return int(d["radio_table"][0]["channel"]), int(d["radio_table"][1]["channel"])
-        raise Exception("Could not get current channels!")
+                return d["radio_table"]
+        raise ClientError(f"AP {self.ap_id} not found on controller")
 
-    def change_chan(self, chan_two: int, chan_five: int) -> None:
+    @staticmethod
+    def find_radio(radio_table: List[Dict[str, Any]], radio: str) -> Dict[str, Any]:
+        for r in radio_table:
+            if r["radio"] == radio:
+                return r
+        raise ClientError(f"AP has no '{radio}' radio")
+
+    def get_chan(self, radio: str) -> Channel:
+        """Current channel setting of a radio ("ng" or "na"). May be "auto"."""
+        if self.debug:
+            return "auto"
+        return self.find_radio(self.get_radio_table(), radio).get("channel", "auto")
+
+    def change_chan(self, radio: str, chan: Channel) -> None:
+        """Change one radio's channel, sending every other radio setting back as is."""
         if self.debug:
             return
 
-        self.put(
-            f"/api/s/default/rest/device/{self.ap_id}",
-            self.get_settings_data(chan_two, chan_five),
-        )
+        radio_table = self.get_radio_table()
+        self.find_radio(radio_table, radio)["channel"] = chan
+        try:
+            res = self.put(f"/api/s/default/rest/device/{self.ap_id}", {"radio_table": radio_table})
+        except requests.RequestException as e:
+            raise Unreachable(f"could not reach controller: {e}") from e
+        self.check(res)
 
     def auth(self, user: str, passw: str) -> None:
         data = {
@@ -159,7 +167,19 @@ class Client:
             "strict": False,
         }
 
-        res = self.post("/api/login", data)
-        self.cookies = res.cookies.get_dict()
-        with open(f"{Path.home()}/.config/chan-hopper.json", "w") as f:
+        try:
+            res = self.post("/api/login", data)
+        except requests.RequestException as e:
+            raise Unreachable(f"could not reach controller: {e}") from e
+        self.check(res)
+
+        cookies = res.cookies.get_dict()
+        if not cookies:
+            raise ClientError("controller did not return a session cookie")
+
+        self.cookies = cookies
+        self.auth_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.auth_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            os.fchmod(fd, 0o600)  # tighten files made by older versions
             f.write(json.dumps(self.cookies))

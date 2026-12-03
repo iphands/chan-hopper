@@ -1,6 +1,5 @@
-# pyre-ignore[21]:
-import iperf3
 import json
+import subprocess
 
 from .utils import Say, Utils
 from typing import Any, Dict
@@ -21,18 +20,23 @@ class Tester:
     def get_results(self) -> Dict[int, Any]:
         return self.results
 
-    def _run(self, chan: int) -> int:
+    def fail(self, chan: int, reason: str) -> None:
+        self.results[chan] = {"error": reason}
+
+    def _run(self, chan: int) -> float:
         if self.debug:
             self.results[chan] = {}
             return 12345678
 
-        client = iperf3.Client()
-        client.duration = int(self.time)
-        client.server_hostname = self.host
-        client.port = 5201
-
-        res = client.run()
-        o = json.loads(res.text)
+        # Use the CLI, the python bindings block Ctrl-C until the test is over
+        res = subprocess.run(
+            ["iperf3", "-c", self.host, "-p", "5201", "-t", str(self.time), "-J"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        o = json.loads(res.stdout)
+        if "error" in o:
+            raise RuntimeError(o["error"])
         self.results[chan] = o
 
         rbps = o["end"]["sum_received"]["bits_per_second"]
@@ -45,9 +49,9 @@ class Tester:
         summary = 0
         try:
             summary = self._run(chan)
-        except:
-            Say.end("ERROR: test failed")
-            self.results[chan] = {"error": "error"}
+        except Exception as e:
+            Say.end(f"ERROR: test failed ({e})")
+            self.fail(chan, str(e))
             return
 
         if summary > self.best:

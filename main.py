@@ -8,10 +8,10 @@ from enum import Enum
 
 from lib.remote import Remote
 from lib.tester import Tester
-from lib.client import Client
+from lib.client import Channel, Client, ClientError, Unreachable
 from lib.pinger import Pinger
 from lib.nm import NetworkManager
-from lib.utils import Utils
+from lib.utils import Say, Utils
 
 
 class Mode(Enum):
@@ -30,8 +30,11 @@ def cli() -> None:
 def auth(unifi_host: str, user: str) -> None:
     client = Client(unifi_host)
     passw = getpass.getpass()
-    client.auth(user, passw)
-    pass
+    try:
+        client.auth(user, passw)
+    except ClientError as e:
+        Say.err(str(e))
+        sys.exit(1)
 
 
 @click.command()
@@ -46,7 +49,7 @@ def test_from_client(
     ap_id: str,
     unifi_host: str,
     iperf_host: str,
-    mode: int,
+    mode: str,
     nm_uuid: str,
     t: int = 90,
     debug: bool = False,
@@ -65,7 +68,7 @@ def test_from_wired(
     ap_id: str,
     unifi_host: str,
     iperf_host: str,
-    mode: int,
+    mode: str,
     t: int = 90,
     debug: bool = False,
 ) -> None:
@@ -84,14 +87,13 @@ def test(
     ap_id: str,
     unifi_host: str,
     iperf_host: str,
-    mode: int,
+    mode: str,
     nm_uuid: str,
     t: int = 90,
     debug: bool = False,
 ) -> None:
     if debug:
-        print(
-            f"""DEBUG:
+        print(f"""DEBUG:
 m: {m}
 ap_id: {ap_id}
 unifi_host: {unifi_host}
@@ -101,14 +103,15 @@ nm_uuid: {nm_uuid}
 t: {t}
 debug: {debug}
 
-"""
-        )
+""")
 
     start = time.time()
     channels_two, channels_five = Utils.get_channels()
     chans = channels_two
+    radio = "ng"
     if mode == "5":
         chans = channels_five
+        radio = "na"
 
     # chans = [1]
 
@@ -120,44 +123,78 @@ debug: {debug}
     tester = Tester(iperf_host, t, debug=debug)
     remote = Remote(iperf_host, "wlan0", debug=debug)
 
-    chan_two = chan_five = 0
-
     try:
-        chan_two, chan_five = client.get_current_chans()
-    except:
-        return
+        original_chan = client.get_chan(radio)
+    except ClientError as e:
+        Say.err(str(e))
+        sys.exit(1)
 
-    for chan in chans:
-        print(f"\n#### Testing channel: {chan}")
-
-        if mode == "5":
-            chan_five = chan
-        else:
-            chan_two = chan
-
-        client.change_chan(chan_two, chan_five)
+    def switch_chan(chan: int) -> str:
+        """Switch to chan and wait for the link. Returns why it failed, or an empty string."""
+        error = change_chan(client, nm, m, radio, chan)
+        if error:
+            return error
 
         if m == Mode.WIRELESS:
             if not nm.wait_for_chan(chan):
-                continue
+                return "channel switch not seen"
         else:
-            time.sleep(5)
-            Pinger.wait_for_ping(iperf_host, debug)
+            if not debug:
+                time.sleep(5)
+            if not Pinger.wait_for_ping(iperf_host, debug):
+                return "no ping"
             if not remote.wait_for_chan(chan):
-                continue
+                return "channel switch not seen"
 
-        Pinger.wait_for_ping(iperf_host, debug)
+        if not Pinger.wait_for_ping(iperf_host, debug):
+            return "no ping"
+        return ""
 
-        if not debug:
-            time.sleep(5)  # settle just a bit
-            tester.run(chan)
-        dump_data(int(start), json.dumps(tester.get_results()), debug)
+    try:
+        for chan in chans:
+            print(f"\n#### Testing channel: {chan}")
+
+            error = switch_chan(chan)
+            if error:
+                Say.err(f"skipping channel {chan}: {error}")
+                tester.fail(chan, error)
+            else:
+                if not debug:
+                    time.sleep(5)  # settle just a bit
+                tester.run(chan)
+            dump_data(int(start), json.dumps(tester.get_results()), debug)
+    finally:
+        print()
+        Say.start(f"Restoring original channel ({original_chan})")
+        error = change_chan(client, nm, m, radio, original_chan)
+        if error:
+            Say.end("failed")
+            Say.err(f"set the channel to {original_chan} by hand: {error}")
+        else:
+            Say.end()
 
     end = time.time()
     delta = end - start
     print("\nDone!")
     print("Run took {:.2f}s".format(delta))
-    dump_data(int(start), json.dumps(tester.get_results()), debug)
+
+
+def change_chan(client: Client, nm: NetworkManager, m: Mode, radio: str, chan: Channel) -> str:
+    """Returns why the change failed, or an empty string."""
+    error = ""
+    for _ in range(0, 5):
+        try:
+            client.change_chan(radio, chan)
+            return ""
+        except Unreachable as e:
+            # The previous channel may have left us without a link
+            error = str(e)
+            if m == Mode.WIRELESS:
+                nm.try_reconnect()
+            time.sleep(5)
+        except ClientError as e:
+            return str(e)
+    return error
 
 
 if __name__ == "__main__":

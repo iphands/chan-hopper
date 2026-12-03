@@ -1,6 +1,6 @@
 .PHONY: debug
 debug:
-	python main.py test \
+	python main.py test-from-client \
 	  --debug true \
 	  --time 1 \
 	  --iperf-host noir.lan \

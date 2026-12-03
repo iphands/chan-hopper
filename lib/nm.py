@@ -1,7 +1,11 @@
+import re
 import subprocess
 import time
 
 from .utils import Say
+
+# Seconds. Some DFS channels need a 10 minute radar check before the AP may use them
+MAX_WAIT = 15 * 60
 
 
 class NetworkManager:
@@ -10,42 +14,35 @@ class NetworkManager:
         self.debug = debug
 
     def try_reconnect(self) -> None:
+        if self.debug:
+            return
+
         Say.end("WARN: trying reconnect!")
-        for _ in range(0, 100):
-            try:
-                try:
-                    # Note this will fail if not already active
-                    # in that case its okay to continue with up
-                    subprocess.check_output(["nmcli", "conn", "down", self.uuid])
-                except:
-                    pass
-                time.sleep(1)
-                subprocess.check_output(["nmcli", "conn", "up", self.uuid])
-                time.sleep(1)
-                break
-            except:
-                pass
+        # Note down will fail if not already active, in that case its okay to continue with up
+        for action in ["down", "up"]:
+            subprocess.run(
+                ["nmcli", "--wait", "30", "conn", action, self.uuid],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            time.sleep(1)
 
     def wait_for_chan(self, chan: int) -> bool:
         Say.start(f"Waiting for channel switch {chan}")
         start = time.time()
-        for _ in range(0, 300):
-            for _ in range(1, 100):
+        while time.time() - start < MAX_WAIT:
+            for _ in range(0, 100):
                 if self.debug:
                     out = f"channel {chan}"
                 else:
-                    out = subprocess.check_output(["iw", "dev"])
-                    out = str(out)
+                    out = subprocess.check_output(["iw", "dev"], text=True)
 
-                if f"channel {chan}" in out:
-                    end = time.time()
-                    delta = (end - start) * 1000
-                    delta = "{:.2f}".format(delta)
-                    Say.end(f"channel switch hit after {delta}ms")
+                # \b so that channel 1 does not match channel 11
+                if re.search(rf"\bchannel {chan}\b", out):
+                    delta = (time.time() - start) * 1000
+                    Say.end("channel switch hit after {:.2f}ms".format(delta))
                     return True
                 time.sleep(0.250)
-                continue
             self.try_reconnect()
-            time.sleep(1)
         Say.end("WARN: wait_for_chan failed!")
         return False
