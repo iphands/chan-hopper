@@ -6,10 +6,10 @@ import getpass
 
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List, TypeVar
 
 from lib.remote import Remote
-from lib.tester import Tester
+from lib.tester import IDLE_PING, Tester
 from lib.client import Channel, Client, ClientError, Unreachable
 from lib.pinger import Pinger
 from lib.report import Report
@@ -21,6 +21,11 @@ RESULTS_DIR = Path("results")
 # Seconds. A DFS channel takes the AP off air for at least 60s
 RECONNECT_AFTER = 90
 MAX_UNREACHABLE = 5 * 60
+
+# Seconds. How long things take, to estimate the length of a run
+SETTLE = 5
+SWITCH = 10
+DFS_SWITCH = 75
 
 
 class Mode(Enum):
@@ -46,42 +51,56 @@ def auth(unifi_host: str, user: str) -> None:
         sys.exit(1)
 
 
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def test_options(f: F) -> F:
+    """The options every kind of test takes."""
+    options = [
+        click.option("--ap-id", help="The ID of the AP in Unif controller", required=True),
+        click.option("--unifi-host", help="Hostname of the Unifi controller", required=True),
+        click.option("--iperf-host", help="Hostname of the iperf3 server", required=True),
+        click.option(
+            "--mode", type=click.Choice(["2", "5"]), help="2.4Ghz or 5Ghz mode", required=True
+        ),
+        click.option("--time", "t", default=20, help="Seconds for each speed test"),
+        click.option("--omit", default=2, help="Warm-up seconds left out of each speed test"),
+        click.option("--udp-time", default=10, help="Seconds for each loss and jitter test"),
+        click.option("--udp-rate", default="20M", help="Bitrate of the loss and jitter tests"),
+        click.option("--rounds", default=1, help="How many times to test every channel"),
+        click.option("--channels", default="", help="Only test these, e.g. 36,40,149"),
+        click.option("--no-dfs", is_flag=True, help="Skip channels that need a radar check"),
+        click.option("--debug", "debug", default=False, help="Dry run with mock calls"),
+    ]
+    for option in reversed(options):
+        f = option(f)
+    return f
+
+
 @click.command()
-@click.option("--ap-id", help="The ID of the AP in Unif controller", required=True)
-@click.option("--unifi-host", help="Hostname of the Unifi controller", required=True)
-@click.option("--iperf-host", help="Hostname of the iperf3 server", required=True)
-@click.option("--mode", type=click.Choice(["2", "5"]), help="2.4Ghz or 5Ghz mode", required=True)
+@test_options
 @click.option("--nm-uuid", help="UUID of NetworkManager connection to activate", required=True)
-@click.option("--time", "t", default=90, help="Time in seconds to run each iperf3 test")
-@click.option("--debug", "debug", default=False, help="Dry run with mock calls")
 def test_from_client(
     ap_id: str,
     unifi_host: str,
     iperf_host: str,
     mode: str,
     nm_uuid: str,
-    t: int = 90,
-    debug: bool = False,
+    t: int,
+    debug: bool,
+    **kw: Any,
 ) -> None:
-    test(Mode.WIRELESS, ap_id, unifi_host, iperf_host, mode, nm_uuid, t, debug)
+    """Test from this machine, which is on the wifi being tested."""
+    test(Mode.WIRELESS, ap_id, unifi_host, iperf_host, mode, nm_uuid, t, debug, **kw)
 
 
 @click.command()
-@click.option("--ap-id", help="The ID of the AP in Unif controller", required=True)
-@click.option("--unifi-host", help="Hostname of the Unifi controller", required=True)
-@click.option("--iperf-host", help="Hostname of the iperf3 server", required=True)
-@click.option("--mode", type=click.Choice(["2", "5"]), help="2.4Ghz or 5Ghz mode", required=True)
-@click.option("--time", "t", default=90, help="Time in seconds to run each iperf3 test")
-@click.option("--debug", "debug", default=False, help="Dry run with mock calls")
+@test_options
 def test_from_wired(
-    ap_id: str,
-    unifi_host: str,
-    iperf_host: str,
-    mode: str,
-    t: int = 90,
-    debug: bool = False,
+    ap_id: str, unifi_host: str, iperf_host: str, mode: str, t: int, debug: bool, **kw: Any
 ) -> None:
-    test(Mode.WIRED, ap_id, unifi_host, iperf_host, mode, "", t, debug)
+    """Test from this machine on the wired network. The iperf3 host is the wifi device."""
+    test(Mode.WIRED, ap_id, unifi_host, iperf_host, mode, "", t, debug, **kw)
 
 
 def dump_data(start: int, results: Dict[Any, Any], meta: Dict[str, Any]) -> None:
@@ -108,6 +127,13 @@ def report(json_file: Path) -> None:
     write_report(json_file, json.loads(json_file.read_text()))
 
 
+def estimate(chans: List[int], rounds: int, t: int, omit: int, udp_time: int) -> float:
+    """Roughly how many minutes the whole run takes."""
+    visit = SETTLE + IDLE_PING + 2 * (t + omit) + 2 * udp_time
+    switches = sum(DFS_SWITCH if Utils.is_dfs(c) else SWITCH for c in chans)
+    return rounds * (len(chans) * visit + switches) / 60
+
+
 def test(
     m: Mode,
     ap_id: str,
@@ -115,39 +141,48 @@ def test(
     iperf_host: str,
     mode: str,
     nm_uuid: str,
-    t: int = 90,
+    t: int = 20,
     debug: bool = False,
+    omit: int = 2,
+    udp_time: int = 10,
+    udp_rate: str = "20M",
+    rounds: int = 1,
+    channels: str = "",
+    no_dfs: bool = False,
 ) -> None:
-    if debug:
-        print(f"""DEBUG:
-m: {m}
-ap_id: {ap_id}
-unifi_host: {unifi_host}
-iperf_host: {iperf_host}
-mode: {mode}
-nm_uuid: {nm_uuid}
-t: {t}
-debug: {debug}
-
-""")
-
     start = time.time()
-    channels_two, channels_five = Utils.get_channels()
-    chans = channels_two
-    radio = "ng"
-    if mode == "5":
-        chans = channels_five
-        radio = "na"
-
-    # chans = [1]
+    radio = "na" if mode == "5" else "ng"
+    try:
+        chans = Utils.select_channels(mode, channels, no_dfs)
+    except ValueError as e:
+        Say.err(str(e))
+        sys.exit(1)
 
     client = Client(unifi_host, ap_id=ap_id, debug=debug)
     if not client.init():
         sys.exit(1)
 
     nm = NetworkManager(nm_uuid, debug=debug)
-    tester = Tester(iperf_host, t, debug=debug)
     remote = Remote(iperf_host, "wlan0", debug=debug)
+    tester = Tester(
+        iperf_host,
+        t,
+        debug=debug,
+        omit=omit,
+        udp_time=udp_time,
+        udp_rate=udp_rate,
+        wired=m == Mode.WIRED,
+        link_info=nm.link_info if m == Mode.WIRELESS else remote.link_info,
+    )
+
+    # Find out now, not after the AP has been through every channel
+    Say.start(f"Checking the tests can run against {iperf_host}")
+    problem = tester.preflight()
+    if problem:
+        Say.end("failed")
+        Say.err(f"{problem}. Is 'iperf3 -s' running on {iperf_host}?")
+        sys.exit(1)
+    Say.end()
 
     try:
         original_chan = client.get_chan(radio)
@@ -156,14 +191,24 @@ debug: {debug}
         Say.err(str(e))
         sys.exit(1)
     print(f"Original channel: {original_chan}")
+    print(
+        "Testing {} channels, {} time(s) each: about {:.0f} minutes".format(
+            len(chans), rounds, estimate(chans, rounds, t, omit, udp_time)
+        )
+    )
 
     meta = {
+        "version": 2,
         "start": int(start),
         "band": mode,
         "width": width,
-        "seconds": t,
-        "iperf_host": iperf_host,
         "from": "client" if m == Mode.WIRELESS else "wired",
+        "iperf_host": iperf_host,
+        "seconds": t,
+        "omit": omit,
+        "udp_seconds": udp_time,
+        "udp_rate": udp_rate,
+        "rounds": rounds,
     }
 
     def switch_chan(chan: int) -> str:
@@ -188,18 +233,23 @@ debug: {debug}
         return ""
 
     try:
-        for chan in chans:
-            print(f"\n#### Testing channel: {chan}")
+        for rnd in range(0, rounds):
+            # Go back the other way on every other round, so that a channel is not
+            # always tested at the same point in the run
+            for chan in chans if rnd % 2 == 0 else reversed(chans):
+                of = f", round {rnd + 1} of {rounds}" if rounds > 1 else ""
+                print(f"\n#### Testing channel: {chan}{of}")
 
-            error = switch_chan(chan)
-            if error:
-                Say.err(f"skipping channel {chan}: {error}")
-                tester.fail(chan, error)
-            else:
-                if not debug:
-                    time.sleep(5)  # settle just a bit
-                tester.run(chan)
-            dump_data(int(start), tester.get_results(), meta)
+                error = switch_chan(chan)
+                if error:
+                    Say.err(f"skipping channel {chan}: {error}")
+                    tester.fail(chan, error)
+                else:
+                    if not debug:
+                        time.sleep(SETTLE)  # settle just a bit
+                    tester.run(chan, rnd)
+                    tester.note(chan, "radio", client.get_radio_stats(radio, chan))
+                dump_data(int(start), tester.get_results(), meta)
     finally:
         print()
         Say.start(f"Restoring original channel ({original_chan}), this can take a few minutes")

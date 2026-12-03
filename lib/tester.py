@@ -1,17 +1,48 @@
-import json
-import subprocess
+from typing import Any, Callable, Dict, Optional
 
+from .fake import Fake
+from .iperf import Iperf
+from .pinger import PingDuring, Pinger
 from .utils import Say, Utils
-from typing import Any, Dict
+
+# Seconds of pinging before the load tests
+IDLE_PING = 5
+
+
+def nothing() -> Dict[str, float]:
+    return {}
 
 
 class Tester:
-    def __init__(self, host: str, t: int, debug: bool = False) -> None:
+    """Runs every measurement for one visit to a channel.
+
+    Results are kept from the wifi device's point of view: "up" is the wifi device
+    sending. When this machine is on the wired side (wired=True) that is iperf3's
+    reverse mode.
+
+    results[chan] = {"runs": [run, ...]}, one run per visit. See run() for what is in one.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        t: int,
+        debug: bool = False,
+        omit: int = 2,
+        udp_time: int = 10,
+        udp_rate: str = "20M",
+        wired: bool = False,
+        link_info: Callable[[], Dict[str, float]] = nothing,
+    ) -> None:
         self.host = host
         self.time = t
-        self.best = 0
-        self.best_chan = 0
         self.debug = debug
+        self.omit = omit
+        self.udp_time = udp_time
+        self.udp_rate = udp_rate
+        self.wired = wired
+        self.link_info = link_info
+        self.iperf = Iperf(host)
 
         # pyre-ignore[4]:
         self.results: Dict[int, Any] = {}
@@ -20,45 +51,103 @@ class Tester:
     def get_results(self) -> Dict[int, Any]:
         return self.results
 
+    def add(self, chan: int, run: Dict[str, Any]) -> None:
+        self.results.setdefault(chan, {"runs": []})["runs"].append(run)
+
     def fail(self, chan: int, reason: str) -> None:
-        self.results[chan] = {"error": reason}
+        self.add(chan, {"error": reason})
 
-    def _run(self, chan: int) -> float:
+    def reverse(self, direction: str) -> bool:
+        """Does the wifi device sending (up) or receiving (down) need iperf3's reverse mode?"""
+        return (direction == "up") == self.wired
+
+    def preflight(self) -> str:
+        """Check that every kind of test can run. Returns what is wrong, or an empty string."""
         if self.debug:
-            self.results[chan] = {}
-            return 12345678
-
-        # Use the CLI, the python bindings block Ctrl-C until the test is over
-        res = subprocess.run(
-            ["iperf3", "-c", self.host, "-p", "5201", "-t", str(self.time), "-J"],
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-        o = json.loads(res.stdout)
-        if "error" in o:
-            raise RuntimeError(o["error"])
-        self.results[chan] = o
-
-        rbps = o["end"]["sum_received"]["bits_per_second"]
-        sbps = o["end"]["sum_sent"]["bits_per_second"]
-
-        return (rbps + sbps) / 2
-
-    def run(self, chan: int) -> None:
-        Say.start("Running test")
-        summary = 0
+            return ""
         try:
-            summary = self._run(chan)
+            Pinger.measure(self.host, 0.5)
+            self.iperf.run(1)
+            self.iperf.run(1, udp=True, rate=self.udp_rate)
         except Exception as e:
-            Say.end(f"ERROR: test failed ({e})")
-            self.fail(chan, str(e))
+            return str(e)
+        return ""
+
+    def step(
+        self,
+        run: Dict[str, Any],
+        name: str,
+        label: str,
+        measure: Callable[[], Any],
+        describe: Callable[[Any], str],
+    ) -> None:
+        """Run one measurement. A failure is noted in the run and does not stop the others."""
+        Say.start(label)
+        try:
+            run[name] = measure()
+            Say.end(describe(run[name]))
+        except Exception as e:
+            run["errors"][name] = str(e) or type(e).__name__
+            Say.end(f"ERROR: {run['errors'][name]}")
+
+    def udp(self, run: Dict[str, Any], direction: str) -> None:
+        ping = PingDuring(self.host, self.udp_time)
+
+        def measure() -> Any:
+            with ping:
+                return self.iperf.run(
+                    self.udp_time, udp=True, reverse=self.reverse(direction), rate=self.udp_rate
+                )
+
+        def describe(res: Any) -> str:
+            got = res["end"]["sum_received"]
+            return "{:.2f}% lost, jitter {:.2f} ms".format(got["lost_percent"], got["jitter_ms"])
+
+        word = "upload" if direction == "up" else "download"
+        self.step(run, f"udp_{direction}", f"Loss and jitter, {word}", measure, describe)
+        if f"udp_{direction}" in run:
+            self.step(
+                run,
+                f"ping_udp_{direction}",
+                f"Latency during {word}",
+                ping.result,
+                lambda p: "{:.1f} ms".format(p["avg"]) if "avg" in p else "no replies",
+            )
+
+    def run(self, chan: int, rnd: int = 0) -> None:
+        if self.debug:
+            Say.start("Running tests")
+            self.add(chan, Fake.run(chan, self.time, self.udp_time, rnd))
+            Say.end("done (made-up results)")
             return
 
-        if summary > self.best:
-            self.best = summary
-            self.best_chan = chan
+        run: Dict[str, Any] = {"errors": {}}
+        link = self.link_info()
+        if link:
+            run["link"] = link
 
-        deets = (
-            f"done, curr: {Utils.mbps(summary)}, best: {Utils.mbps(self.best)} on {self.best_chan}"
+        self.step(
+            run,
+            "ping_idle",
+            "Idle latency",
+            lambda: Pinger.measure(self.host, IDLE_PING),
+            lambda p: "{:.1f} ms".format(p["avg"]) if "avg" in p else "no replies",
         )
-        Say.end(deets)
+
+        for direction, word in [("up", "upload"), ("down", "download")]:
+            self.step(
+                run,
+                f"tcp_{direction}",
+                f"Speed, {word}",
+                lambda: self.iperf.run(self.time, reverse=self.reverse(direction), omit=self.omit),
+                lambda res: Utils.mbps(res["end"]["sum_received"]["bits_per_second"]),
+            )
+
+        self.udp(run, "up")
+        self.udp(run, "down")
+        self.add(chan, run)
+
+    def note(self, chan: int, name: str, value: Optional[Dict[str, float]]) -> None:
+        """Attach something measured elsewhere to the latest run of a channel."""
+        if value and chan in self.results:
+            self.results[chan]["runs"][-1][name] = value
