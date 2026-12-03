@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Channel test</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --accent: #257de0; --rest: #b4b8be;
+  --wash: rgba(37,125,224,.10); --mark: #f47230; --note: #fff4d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --accent: #338ced; --rest: #5d6168;
+    --wash: rgba(51,140,237,.14); --mark: #e76624; --note: #3a2f12;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* picker: not part of the report */
+.picker { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--grid); }
+.picker > div { max-width: 1120px; margin: auto; padding: 10px 24px; display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { padding: 6px 12px; border-radius: 6px; color: var(--ink2); min-height: 34px; }
+.seg button:hover { background: var(--page); color: var(--ink); }
+.seg button[aria-pressed=true] { background: var(--ink); color: var(--surface); }
+
+main { max-width: 1120px; margin: auto; padding: 32px 24px 72px; }
+h1 { font-size: 22px; line-height: 1.3; margin: 0; font-weight: 650; }
+.meta { color: var(--ink2); margin: 4px 0 0; }
+#view { margin-top: 32px; }
+.lead { max-width: 68ch; margin: 0 0 20px; color: var(--ink2); }
+.num { font-variant-numeric: tabular-nums; }
+
+
+.hero { display: flex; flex-wrap: wrap; gap: 20px 56px; align-items: flex-end; justify-content: space-between; padding-bottom: 24px; border-bottom: 1px solid var(--grid); margin-bottom: 28px; }
+.eyebrow { margin: 0; color: var(--ink2); }
+.hero h2 { font-size: 56px; line-height: 1.05; letter-spacing: -.02em; margin: 0 0 8px; font-weight: 650; }
+.tie { margin: 0; max-width: 44ch; }
+.tiles { display: flex; gap: 40px; margin: 0; }
+.tiles dt { color: var(--ink2); font-size: 13px; white-space: nowrap; }
+.tiles dd { margin: 0; font-size: 28px; font-weight: 650; line-height: 1.2; white-space: nowrap; }
+.tiles p { margin: 0; color: var(--ink2); font-size: 13px; white-space: nowrap; }
+.tiles small { font-size: 14px; font-weight: 400; color: var(--ink2); }
+.key { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--ink2); font-size: 13px; margin: 0 0 16px; }
+.key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); }
+.key i.dot { border-radius: 50%; } .key i.ring { border-radius: 50%; background: none; border: 2px solid var(--c); } .key i.ln { height: 2px; width: 16px; vertical-align: middle; }
+.chart { margin: 0 0 28px; min-width: 0; }
+.chart h3 { margin: 0 0 6px; font-size: 15px; font-weight: 650; }
+.chart h3 span { font-weight: 400; color: var(--ink2); margin-left: 8px; }
+.two { display: grid; grid-template-columns: 3fr 2fr; gap: 16px 48px; align-items: start; }
+.two > * { min-width: 0; }
+svg { display: block; overflow: visible; }
+svg text { fill: var(--ink2); font-size: 11px; }
+svg text.lbl { fill: var(--ink); font-size: 12px; font-weight: 650; }
+.hit rect { fill: var(--ink); opacity: 0; } .hit:hover rect { opacity: .06; }
+.hit line { stroke: var(--axis); opacity: 0; } .hit:hover line { opacity: 1; }
+.hit circle { fill: transparent; } .hit:hover circle { stroke: var(--ink); stroke-width: 1.5; }
+
+.next { width: 100%; border-collapse: collapse; }
+.next th { text-align: right; font-weight: 400; color: var(--ink2); font-size: 13px; padding: 6px 0 6px 12px; border-bottom: 1px solid var(--axis); }
+.next td { text-align: right; padding: 6px 0 6px 12px; border-bottom: 1px solid var(--grid); }
+.next .l { text-align: left; padding-left: 0; }
+.next tr.b td { font-weight: 700; }
+
+.heat { display: grid; gap: 2px; }
+.hrow { display: grid; grid-template-columns: 84px 1fr 48px 40px 56px 120px; gap: 12px; align-items: center; min-height: 24px; }
+.hrow .n { text-align: right; }
+.hrow .bad { grid-column: 2 / -1; }
+.hrow.head { color: var(--ink2); font-size: 13px; }
+.hrow.head div { display: flex; justify-content: space-between; }
+.hrow.head span { white-space: nowrap; }
+.cells { display: flex; gap: 2px; height: 22px; }
+.cells i { flex: 1; border-radius: 2px; background: color-mix(in oklab, var(--accent) var(--p), var(--grid)); }
+.cells i:hover { outline: 2px solid var(--ink); }
+.hrow.b .lab { font-weight: 700; }
+.pill { font-size: 11px; font-weight: 400; border: 1px solid var(--accent); border-radius: 9px; padding: 0 6px; margin-left: 6px; }
+.avg { display: flex; align-items: center; gap: 8px; }
+.avg div { flex: none; height: 10px; border-radius: 0 4px 4px 0; background: var(--rest); }
+.hrow.b .avg div { background: var(--accent); }
+.hrow.b .avg span { font-weight: 700; }
+.bad { color: var(--ink2); font-size: 14px; }
+.scale { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-size: 13px; margin: 0 0 16px; }
+.scale i { width: 140px; height: 10px; border-radius: 2px; background: linear-gradient(to right in oklab, var(--grid), var(--accent)); }
+
+.how { color: var(--ink2); max-width: 76ch; margin: 8px 0 0; }
+details { margin-top: 20px; border-top: 1px solid var(--grid); padding-top: 12px; }
+summary { cursor: pointer; color: var(--ink2); width: fit-content; }
+.wrap { overflow-x: auto; margin-top: 12px; }
+.nums { border-collapse: collapse; min-width: 640px; width: 100%; }
+.nums th { text-align: right; font-weight: 400; color: var(--ink2); padding: 6px 12px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+.nums td { text-align: right; padding: 6px 12px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.nums .l { text-align: left; } .nums tr.b td { font-weight: 700; }
+
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 7px 10px; border-radius: 6px; font-size: 13px; line-height: 1.4; white-space: pre-line; z-index: 9; max-width: 260px; }
+@media (max-width: 860px) {
+  .two { grid-template-columns: 1fr; }
+  .tiles { gap: 24px; } .tiles dd { font-size: 22px; }
+  .hrow { grid-template-columns: 76px 1fr 96px; gap: 8px; }
+  .hrow .n { display: none; }
+}
+@media (max-width: 520px) {
+  main, .picker > div { padding-left: 16px; padding-right: 16px; }
+  .hero h2 { font-size: 44px; }
+  .seg button { padding: 6px 9px; }
+}
+</style>
+</head>
+<body>
+<div class="picker"><div>
+  <div class="seg" id="tabs" role="group" aria-label="View"></div>
+</div></div>
+<main>
+  <h1 id="title"></h1>
+  <p class="meta" id="meta"></p>
+  <div id="view"></div>
+</main>
+<div id="tip" hidden></div>
+<script>
+const D = /*DATA*/;
+const TABS = ["Dashboard", "Speed vs latency", "Heat map", "Every test overlaid"];
+const CLOSE = 3, LOW_LOSS = 0.1;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => "&#" + c.charCodeAt(0) + ";");
+const r = n => Math.round(n).toLocaleString("en-US");
+const num = n => (+n.toFixed(2)).toLocaleString("en-US");
+const pct = v => (v < .005 ? "0" : v.toFixed(2)) + "%";
+const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+const list = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+const tip = c => esc(`Channel ${c.ch}\nScore ${r(c.score)} out of 100\n${r(c.mbps)} Mb/s\nLatency ${r(c.rtt)} ms, worst ${r(c.rttMax)} ms\nLoss ${pct(c.loss)}, ${r(c.retr)} packets resent`);
+let tab = 0, redraw = () => {};
+
+function prep(all) {
+  const ok = all.filter(c => !c.error), bad = all.filter(c => c.error);
+  if (!ok.length) return { all, ok, bad };
+  const top = ok.reduce((a, b) => b.score > a.score || (b.score === a.score && b.mbps > a.mbps) ? b : a);
+  return { all, ok, bad, top, close: ok.filter(c => c !== top && c.score >= top.score - CLOSE).map(c => c.ch), ranked: [...ok].sort((a, b) => b.score - a.score) };
+}
+function ticks(lo, hi, n = 4) {
+  const raw = (hi - lo || 1) / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(m => m * p).find(s => s >= raw - 1e-12);
+  const t = []; for (let v = Math.floor(lo / step + 1e-9) * step; v < hi + step - 1e-9; v += step) t.push(+v.toFixed(6));
+  if (t.length < 2) t.push(+(t[0] + step).toFixed(6));
+  return t;
+}
+const grid = (tk, y, L, W, f = num) => tk.map((v, i) => `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--${i ? "grid" : "axis"})"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${f(v)}</text>`).join("");
+const column = (x, w, top, base) => { const q = Math.min(4, w / 2, base - top); return `M${x},${base}V${top + q}Q${x},${top} ${x + q},${top}H${x + w - q}Q${x + w},${top} ${x + w},${top + q}V${base}Z`; };
+const svg = (el, W, H, label, s) => el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(label)}">${s}</svg>`;
+
+function hero(m) {
+  const t = m.top, n = m.close.length, of = m.ok.length;
+  const close = n ? `${n > 4 ? `${n} other channels` : `${n > 1 ? "Channels" : "Channel"} ${list(m.close)}`} scored within ${CLOSE} points, so treat ${n > 1 ? "them" : "it"} as just as good.`
+    : of > 1 ? `No other channel scored within ${CLOSE} points.` : "";
+  const rank = (k, dir) => { if (of < 2) return ""; const p = 1 + m.ok.filter(c => (c[k] - t[k]) * dir > 1e-9).length; return `<p>${p === 1 ? "Best" : ord(p) + " best"} of ${of}</p>`; };
+  return `<section class="hero"><div><p class="eyebrow">Best channel</p><h2>Channel ${t.ch}</h2><p class="tie">Scored ${r(t.score)} out of 100 for low loss, low latency and high speed. ${close}</p></div>
+    <dl class="tiles"><div><dt>Loss</dt><dd>${pct(t.loss)}</dd>${rank("loss", -1)}</div><div><dt>Latency</dt><dd>${r(t.rtt)} <small>ms</small></dd>${rank("rtt", -1)}</div><div><dt>Speed</dt><dd>${r(t.mbps)} <small>Mb/s</small></dd>${rank("mbps", 1)}</div></dl></section>`;
+}
+const noResult = m => m.bad.map(c => `<p class="bad">Channel ${c.ch} has no result: ${esc(c.error)}</p>`).join("");
+function numbers(m, skipBad) {
+  return `${skipBad ? "" : noResult(m)}
+  <p class="how">How the score works: it is the average of three marks out of 100. Loss gets 100 when no packets had to be resent, falling to 0 at ${num(D.lossNoMarks)}% resent. Latency is the lowest latency of any channel as a share of this channel's. Speed is this channel's speed as a share of the fastest.</p>
+  <details><summary>Show the numbers</summary><div class="wrap"><table class="nums num"><thead><tr><th class="l">Channel</th><th>Score</th><th>Loss</th><th>Packets resent</th><th>Avg latency, ms</th><th>Worst latency, ms</th><th>Speed, Mb/s</th><th>Slowest second</th><th>Fastest second</th></tr></thead><tbody>
+  ${m.ranked.map(c => `<tr class="${c === m.top ? "b" : ""}"><td class="l">${c.ch}${c === m.top ? " (best)" : ""}</td><td>${r(c.score)}</td><td>${pct(c.loss)}</td><td>${r(c.retr)}</td><td>${r(c.rtt)}</td><td>${r(c.rttMax)}</td><td>${r(c.mbps)}</td><td>${r(Math.min(...c.sec))}</td><td>${r(Math.max(...c.sec))}</td></tr>`).join("")}</tbody></table></div></details>`;
+}
+const key = m => `<p class="key"><span><i style="--c:var(--accent)"></i>Channel ${m.top.ch}, the best</span><span><i style="--c:var(--rest)"></i>Other channels</span></p>`;
+
+/* Dashboard: four charts on one channel axis */
+function dashboard(m) {
+  return hero(m) + key(m) + `
+  <section class="chart"><h3>Score<span>out of 100, higher is better</span></h3><div data-plot="score"></div></section>
+  <section class="chart"><h3>Loss<span>share of packets that had to be resent, lower is better</span></h3><div data-plot="loss"></div></section>
+  <section class="chart"><h3>Latency<span>ms, lower is better. Line: lowest to highest. Dot: average</span></h3><div data-plot="lat"></div></section>
+  <section class="chart"><h3>Speed<span>Mb/s, higher is better</span></h3><div data-plot="speed"></div></section>` + numbers(m);
+}
+function byChannel(el, m, kind) {
+  const W = el.clientWidth, H = kind === "score" ? 220 : 170, L = 52, T = 22, B = 24, cs = m.all, bw = (W - L) / cs.length, x = i => L + bw * (i + .5), cw = Math.max(4, Math.min(24, bw - 2));
+  const k = { score: "score", speed: "mbps", lat: "rttMax", loss: "loss" }[kind], f = kind === "loss" ? v => num(v) + "%" : num, lf = kind === "loss" ? pct : r;
+  const tk = kind === "score" ? [0, 25, 50, 75, 100] : ticks(0, Math.max(kind === "loss" ? .1 : 1, ...m.ok.map(c => c[k]))), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
+  let s = grid(tk, y, L, W, f), hit = "";
+  cs.forEach((c, i) => {
+    const best = c === m.top, col = `var(--${best ? "accent" : "rest"})`;
+    if (bw >= 26 || i % 2 === 0) s += `<text ${best ? 'class="lbl"' : ""} x="${x(i)}" y="${H - 6}" text-anchor="middle">${c.ch}</text>`;
+    if (c.error) s += `<text x="${x(i)}" y="${y(0) - 6}" text-anchor="middle">&ndash;</text>`;
+    else if (kind === "lat") s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.rttMin)}" y2="${y(c.rttMax)}" stroke="${col}" stroke-width="2" stroke-linecap="round"/><circle cx="${x(i)}" cy="${y(c.rtt)}" r="5.5" fill="${col}" stroke="var(--page)" stroke-width="2"/>`;
+    else if (c[k] > 0) s += `<path d="${column(x(i) - cw / 2, cw, Math.min(y(c[k]), y(0) - 1), y(0))}" fill="${col}"/>`;
+    if (best && kind !== "lat") s += `<text class="lbl" x="${x(i)}" y="${y(c[k]) - 6}" text-anchor="middle">${lf(c[k])}</text>`;
+    hit += `<g class="hit" data-tip="${c.error ? esc(`Channel ${c.ch}\nNo result: ${c.error}`) : tip(c)}"><rect x="${L + bw * i}" y="${T - 8}" width="${bw}" height="${H - T + 8}"/></g>`;
+  });
+  svg(el, W, H, `${kind} for each channel`, s + hit);
+}
+
+/* Speed vs latency */
+function scatterView(m) {
+  const next = m.ranked.slice(0, 5);
+  return hero(m) + `<div class="two"><section class="chart"><h3>Speed against latency<span>Best is toward the bottom right: fast, with low latency</span></h3>
+  <p class="key"><span><i class="dot" style="--c:var(--accent)"></i>Channel ${m.top.ch}, the best</span><span><i class="dot" style="--c:var(--rest)"></i>Other channels</span><span><i class="ring" style="--c:var(--rest)"></i>Hollow: more than ${LOW_LOSS}% loss</span></p><div data-plot="scatter"></div></section>
+  <div><section class="chart"><h3>Channel ${m.top.ch}, second by second<span>Mb/s</span></h3><div data-plot="one"></div></section>
+  <section class="chart"><h3>${next.length > 1 ? `Top ${next.length} by score` : "Score"}</h3><table class="next num"><thead><tr><th class="l">Channel</th><th>Score</th><th>Loss</th><th>ms</th><th>Mb/s</th></tr></thead><tbody>
+  ${next.map(c => `<tr class="${c === m.top ? "b" : ""}"><td class="l">${c.ch}</td><td>${r(c.score)}</td><td>${pct(c.loss)}</td><td>${r(c.rtt)}</td><td>${r(c.mbps)}</td></tr>`).join("")}</tbody></table></section></div></div>` + numbers(m);
+}
+function scatter(el, m) {
+  const W = el.clientWidth, H = Math.min(440, Math.max(300, W * .7)), L = 52, T = 24, B = 44, R = 20;
+  const xt = ticks(Math.min(...m.ok.map(c => c.mbps)), Math.max(...m.ok.map(c => c.mbps)), W < 420 ? 3 : 5), yt = ticks(Math.min(...m.ok.map(c => c.rtt)), Math.max(...m.ok.map(c => c.rtt)));
+  const x = v => L + (W - L - R) * (v - xt[0]) / (xt[xt.length - 1] - xt[0]), y = v => T + (H - T - B) * (1 - (v - yt[0]) / (yt[yt.length - 1] - yt[0]));
+  let s = grid(yt, y, L, W - R) + xt.map(v => `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}" stroke="var(--grid)"/><text x="${x(v)}" y="${H - B + 16}" text-anchor="middle">${num(v)}</text>`).join("");
+  s += `<line x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}" stroke="var(--axis)"/><text x="${W - R}" y="${H - 6}" text-anchor="end">Speed, Mb/s</text><text x="${L - 44}" y="${T - 12}">Average latency, ms</text>`;
+  const some = m.ok.length <= 8, lab = c => { const cx = x(c.mbps), a = cx > W - 70 ? "end" : cx < L + 50 ? "start" : "middle";
+    return `<text class="lbl" x="${cx + (a === "end" ? 8 : a === "start" ? -8 : 0)}" y="${y(c.rtt) - 12}" text-anchor="${a}" stroke="var(--page)" stroke-width="3" paint-order="stroke">${c === m.top ? "Channel " : ""}${c.ch}</text>`; };
+  const order = [...m.ok.filter(c => c !== m.top), m.top];
+  order.forEach(c => { const col = `var(--${c === m.top ? "accent" : "rest"})`, q = c === m.top ? 7 : 6;
+    s += c.loss > LOW_LOSS ? `<circle cx="${x(c.mbps)}" cy="${y(c.rtt)}" r="${q - 1}" fill="var(--page)" stroke="${col}" stroke-width="2.5"/>` : `<circle cx="${x(c.mbps)}" cy="${y(c.rtt)}" r="${q}" fill="${col}" stroke="var(--page)" stroke-width="2"/>`; });
+  order.forEach(c => { if (c === m.top || some || m.close.includes(c.ch)) s += lab(c); });
+  order.forEach(c => s += `<g class="hit" data-tip="${tip(c)}"><circle cx="${x(c.mbps)}" cy="${y(c.rtt)}" r="14"/></g>`);
+  svg(el, W, H, "Speed against average latency for each channel", s);
+}
+function oneLine(el, c) {
+  const W = el.clientWidth, H = 180, L = 52, B = 22, T = 8, n = c.sec.length, w = (W - L) / n, x = i => L + w * (i + .5);
+  const tk = ticks(0, Math.max(...c.sec), 3), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
+  const pts = c.sec.map((v, i) => `${x(i)},${y(v)}`).join(" ");
+  let s = grid(tk, y, L, W) + `<polygon points="${x(0)},${y(0)} ${pts} ${x(n - 1)},${y(0)}" fill="var(--wash)"/><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  s += `<text x="${x(0)}" y="${H - 4}" text-anchor="middle">1 s</text><text x="${x(n - 1)}" y="${H - 4}" text-anchor="middle">${n} s</text>`;
+  c.sec.forEach((v, i) => s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\n${r(v)} Mb/s\nLatency ${r(c.rttSec[i])} ms\n${r(c.retrSec[i])} packets resent`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`);
+  svg(el, W, H, `Channel ${c.ch} speed each second`, s);
+}
+
+/* Heat map */
+function heat(m) {
+  const peak = Math.max(...m.ok.flatMap(c => c.sec)), n = Math.max(...m.ok.map(c => c.sec.length));
+  return hero(m) + `<section class="chart"><h3>Speed in every second of every test</h3>
+  <p class="scale"><span>0</span><i></i><span>${r(peak)} Mb/s</span></p>
+  <div class="heat"><div class="hrow head"><span>Channel</span><div><span>Second 1</span><span>Second ${n}</span></div><span class="n">Mb/s</span><span class="n">ms</span><span class="n">Loss</span><span>Score</span></div>
+  ${m.all.map(c => c.error ? `<div class="hrow"><span class="lab num">${c.ch}</span><span class="bad">No result: ${esc(c.error)}</span></div>`
+    : `<div class="hrow ${c === m.top ? "b" : ""}"><span class="lab num">${c.ch}${c === m.top ? '<span class="pill">Best</span>' : ""}</span>
+      <div class="cells">${c.sec.map((v, i) => `<i style="--p:${(v / peak * 100).toFixed(1)}%" data-tip="${esc(`Channel ${c.ch}, second ${i + 1}\n${r(v)} Mb/s\n${r(c.retrSec[i])} packets resent`)}"></i>`).join("")}</div>
+      <span class="n num">${r(c.mbps)}</span><span class="n num">${r(c.rtt)}</span><span class="n num">${pct(c.loss)}</span>
+      <div class="avg" data-tip="${tip(c)}"><div style="width:${c.score * .7}%"></div><span class="num">${r(c.score)}</span></div></div>`).join("")}</div></section>` + numbers(m, true);
+}
+
+/* Every test overlaid */
+function overlay(m) {
+  return hero(m) + `<div class="two"><section class="chart"><h3>Every test, second by second<span>Mb/s</span></h3>
+  <p class="key"><span><i class="ln" style="--c:var(--accent)"></i>Channel ${m.top.ch}, the best</span><span><i class="ln" style="--c:var(--rest)"></i>Other channels</span></p><div data-plot="lines"></div></section>
+  <section class="chart"><h3>How steady each channel was<span>Mb/s, best score first</span></h3>
+  <p class="key"><span><i style="--c:var(--rest);width:16px;height:6px"></i>Slowest to fastest second</span><span><i class="dot" style="--c:var(--ink2)"></i>Average</span></p><div data-plot="range"></div></section></div>` + numbers(m);
+}
+function lines(el, m) {
+  const W = el.clientWidth, H = Math.min(420, Math.max(280, W * .6)), L = 52, T = 12, B = 24, R = 84, n = Math.max(...m.ok.map(c => c.sec.length)), w = (W - L - R) / n, x = i => L + w * (i + .5);
+  const tk = ticks(0, Math.max(...m.ok.flatMap(c => c.sec))), max = tk[tk.length - 1], y = v => T + (H - T - B) * (1 - v / max);
+  const pl = (c, a) => `<polyline points="${c.sec.map((v, i) => `${x(i)},${y(v)}`).join(" ")}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${a}/>`;
+  let s = grid(tk, y, L, W - R) + `<text x="${x(0)}" y="${H - 6}" text-anchor="middle">1 s</text><text x="${x(n - 1)}" y="${H - 6}" text-anchor="middle">${n} s</text>`;
+  m.ok.forEach(c => { if (c !== m.top) s += pl(c, 'stroke="var(--rest)" stroke-width="1.5" opacity=".75"'); });
+  const t = m.top, e = t.sec.length - 1;
+  s += pl(t, 'stroke="var(--page)" stroke-width="6"') + pl(t, 'stroke="var(--accent)" stroke-width="2.5"') + `<circle cx="${x(e)}" cy="${y(t.sec[e])}" r="5.5" fill="var(--accent)" stroke="var(--page)" stroke-width="2"/><text class="lbl" x="${x(e) + 10}" y="${y(t.sec[e]) + 4}">Channel ${t.ch}</text>`;
+  for (let i = 0; i < n; i++) { const vs = m.ok.map(c => c.sec[i]).filter(v => v != null);
+    s += `<g class="hit" data-tip="${esc(`Second ${i + 1}\nChannel ${t.ch}: ${r(t.sec[i] || 0)} Mb/s\nAll channels: ${r(Math.min(...vs))} to ${r(Math.max(...vs))} Mb/s`)}"><rect x="${L + w * i}" y="0" width="${w}" height="${H - B}"/><line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${y(0)}"/></g>`; }
+  svg(el, W, H, "Speed each second for every channel", s);
+}
+function range(el, m) {
+  const cs = m.ranked, W = el.clientWidth, row = 24, T = 4, B = 24, L = 40, R = 44, H = T + cs.length * row + B;
+  const tk = ticks(0, Math.max(...cs.flatMap(c => c.sec)), 3), max = tk[tk.length - 1], x = v => L + (W - L - R) * v / max;
+  let s = tk.map((v, i) => `<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${H - B}" stroke="var(--${i ? "grid" : "axis"})"/><text x="${x(v)}" y="${H - 6}" text-anchor="middle">${num(v)}</text>`).join("");
+  cs.forEach((c, i) => { const y = T + row * (i + .5), best = c === m.top, lo = Math.min(...c.sec), hi = Math.max(...c.sec);
+    s += `<text ${best ? 'class="lbl"' : ""} x="${L - 10}" y="${y + 4}" text-anchor="end">${c.ch}</text><line x1="${x(lo)}" x2="${x(hi)}" y1="${y}" y2="${y}" stroke="var(--${best ? "accent" : "rest"})" stroke-width="6" stroke-linecap="round" opacity="${best ? .4 : .55}"/>
+    <circle cx="${x(c.mbps)}" cy="${y}" r="5.5" fill="var(--${best ? "accent" : "ink2"})" stroke="var(--page)" stroke-width="2"/><text ${best ? 'class="lbl"' : ""} x="${W - R + 10}" y="${y + 4}">${r(c.mbps)}</text>
+    <g class="hit" data-tip="${esc(`Channel ${c.ch}\nAverage ${r(c.mbps)} Mb/s\nSlowest second ${r(lo)}\nFastest second ${r(hi)}`)}"><rect x="0" y="${y - row / 2}" width="${W}" height="${row}"/></g>`; });
+  svg(el, W, H, "Slowest, average and fastest second for each channel", s);
+}
+
+function render() {
+  const m = prep(D.channels);
+  document.title = D.title; $("title").textContent = D.title; $("meta").textContent = D.meta; $("tip").hidden = true;
+  if (!m.ok.length) { $("view").innerHTML = `<p class="tie">No channel produced a result${m.bad.length ? "." : " yet."}</p>` + noResult(m); return; }
+  $("tabs").innerHTML = TABS.map((t, i) => `<button data-tab="${i}" aria-pressed="${i === tab}">${t}</button>`).join("");
+  $("view").innerHTML = [dashboard, scatterView, heat, overlay][tab](m);
+  const draw = { score: el => byChannel(el, m, "score"), speed: el => byChannel(el, m, "speed"), lat: el => byChannel(el, m, "lat"), loss: el => byChannel(el, m, "loss"), scatter: el => scatter(el, m), one: el => oneLine(el, m.top), lines: el => lines(el, m), range: el => range(el, m) };
+  redraw = () => document.querySelectorAll("[data-plot]").forEach(el => draw[el.dataset.plot](el));
+  redraw();
+  history.replaceState(null, "", `#${tab + 1}`);
+}
+function fromHash() { const h = location.hash.match(/^#([1-4])$/); if (h) tab = h[1] - 1; }
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]"); if (!b) return;
+  tab = +b.dataset.tab; render();
+  document.querySelector(`[data-tab="${tab}"]`).focus();
+});
+function show(el, x, y) {
+  const t = $("tip"); t.textContent = el.dataset.tip; t.hidden = false;
+  t.style.left = Math.max(8, Math.min(x + 14, innerWidth - t.offsetWidth - 8)) + "px";
+  t.style.top = Math.max(8, y - t.offsetHeight - 10) + "px";
+}
+document.addEventListener("pointermove", e => { const el = e.target.closest?.("[data-tip]"); el ? show(el, e.clientX, e.clientY) : $("tip").hidden = true; });
+addEventListener("resize", () => redraw());
+addEventListener("hashchange", () => { fromHash(); render(); });
+fromHash(); render();
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 untracked
 venv
 results.*.json
+results
 __pycache__
 .pyre

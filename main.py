@@ -5,13 +5,18 @@ import sys
 import getpass
 
 from enum import Enum
+from pathlib import Path
+from typing import Any, Dict
 
 from lib.remote import Remote
 from lib.tester import Tester
 from lib.client import Channel, Client, ClientError, Unreachable
 from lib.pinger import Pinger
+from lib.report import Report
 from lib.nm import NetworkManager
 from lib.utils import Say, Utils
+
+RESULTS_DIR = Path("results")
 
 # Seconds. A DFS channel takes the AP off air for at least 60s
 RECONNECT_AFTER = 90
@@ -79,11 +84,28 @@ def test_from_wired(
     test(Mode.WIRED, ap_id, unifi_host, iperf_host, mode, "", t, debug)
 
 
-def dump_data(start: int, data: str, debug: bool) -> None:
-    out_file = f"results.{start}.json"
-    with open(out_file, "w") as f:
-        f.write(data)
-        print(f"Wrote results to: {out_file}")
+def dump_data(start: int, results: Dict[Any, Any], meta: Dict[str, Any]) -> None:
+    """Save the raw results and the HTML report made from them."""
+    RESULTS_DIR.mkdir(exist_ok=True)
+    data = {"meta": meta, **results}
+    out_file = RESULTS_DIR / f"results.{start}.json"
+    out_file.write_text(json.dumps(data))
+    write_report(out_file, data)
+
+
+def write_report(json_file: Path, data: Dict[Any, Any]) -> None:
+    html_file = json_file.with_suffix(".html")
+    best = Report.write(data, html_file)
+    print(f"Wrote {json_file} and {html_file}")
+    if best:
+        print(f"Best so far: channel {best['ch']}, score {best['score']:.0f} out of 100")
+
+
+@click.command()
+@click.argument("json_file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def report(json_file: Path) -> None:
+    """Rebuild the HTML report for a results JSON file."""
+    write_report(json_file, json.loads(json_file.read_text()))
 
 
 def test(
@@ -129,10 +151,20 @@ debug: {debug}
 
     try:
         original_chan = client.get_chan(radio)
+        width = client.get_width(radio)
     except ClientError as e:
         Say.err(str(e))
         sys.exit(1)
     print(f"Original channel: {original_chan}")
+
+    meta = {
+        "start": int(start),
+        "band": mode,
+        "width": width,
+        "seconds": t,
+        "iperf_host": iperf_host,
+        "from": "client" if m == Mode.WIRELESS else "wired",
+    }
 
     def switch_chan(chan: int) -> str:
         """Switch to chan and wait for the link. Returns why it failed, or an empty string."""
@@ -167,7 +199,7 @@ debug: {debug}
                 if not debug:
                     time.sleep(5)  # settle just a bit
                 tester.run(chan)
-            dump_data(int(start), json.dumps(tester.get_results()), debug)
+            dump_data(int(start), tester.get_results(), meta)
     finally:
         print()
         Say.start(f"Restoring original channel ({original_chan}), this can take a few minutes")
@@ -212,4 +244,5 @@ if __name__ == "__main__":
     cli.add_command(auth)
     cli.add_command(test_from_client)
     cli.add_command(test_from_wired)
+    cli.add_command(report)
     cli()

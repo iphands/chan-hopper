@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from pathlib import Path
+from typing import Any, Dict
 from unittest import mock
 
 import main
@@ -13,6 +14,7 @@ from lib.client import Client, ClientError, Unreachable
 from lib.nm import NetworkManager
 from lib.pinger import Pinger
 from lib.remote import Remote
+from lib.report import Report
 from lib.utils import Utils, Say
 from lib.tester import Tester
 
@@ -123,6 +125,66 @@ class TestMain(unittest.TestCase):
                 main.test(main.Mode.WIRED, "ap", "unifi", "iperf", "5", "", 1, True)
         self.assertEqual(2, change.call_count)
         self.assertIn("set the channel to 149 by hand", out.getvalue())
+
+
+def iperf(mbps: float, rtt_ms: float, retransmits: int, seconds: int = 2) -> Dict[str, Any]:
+    bps = mbps * 1e6
+    sent = {"bits_per_second": bps, "bytes": bps * seconds / 8, "retransmits": retransmits}
+    sender = {"mean_rtt": rtt_ms * 1000, "min_rtt": rtt_ms * 500, "max_rtt": rtt_ms * 2000}
+    second = {"sum": {"bits_per_second": bps, "retransmits": 0}, "streams": [{"rtt": 1000}]}
+    return {
+        "start": {"tcp_mss_default": 1250, "connecting_to": {"host": "iperf.example.com"}},
+        "intervals": [second] * seconds,
+        "end": {"streams": [{"sender": sender}], "sum_sent": sent, "sum_received": sent},
+    }
+
+
+class TestReport(unittest.TestCase):
+    def test_loss_is_share_of_packets_resent(self) -> None:
+        # 100 Mb/s for 2s at 1250 bytes a packet is 20,000 packets
+        c = Report.summarize(36, iperf(100, 10, 50))
+        self.assertAlmostEqual(0.25, c["loss"])
+
+    def test_clean_channel_beats_faster_lossy_one(self) -> None:
+        results = {"36": iperf(100, 10, 0), "40": iperf(110, 10, 150), "44": {"error": "no ping"}}
+        report = Report.build(results)
+        best = Report.best(report)
+        assert best is not None
+        self.assertEqual(36, best["ch"])
+        self.assertEqual("no ping", report["channels"][2]["error"])
+
+    def test_lower_latency_wins_when_all_else_is_equal(self) -> None:
+        best = Report.best(Report.build({1: iperf(100, 30, 0), 6: iperf(100, 10, 0)}))
+        assert best is not None
+        self.assertEqual(6, best["ch"])
+        self.assertEqual({"loss": 100, "latency": 100, "speed": 100}, best["marks"])
+
+    def test_write(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "report.html"
+            meta = {"band": "2", "width": 20, "seconds": 2, "start": 1796327112}
+            best = Report.write({"meta": meta, 1: iperf(100, 10, 0), 6: {}}, out)
+            html = out.read_text()
+        assert best is not None
+        self.assertEqual(1, best["ch"])
+        self.assertNotIn("/*DATA*/", html)
+        self.assertIn("2.4 GHz channel test", html)
+        self.assertIn("20 MHz wide", html)
+
+    def test_write_with_no_results(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(Report.write({"36": {"error": "no ping"}}, Path(d) / "r.html"))
+
+    def test_dump_data_writes_json_and_html(self) -> None:
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, mock.patch(
+            "main.RESULTS_DIR", Path(d) / "results"
+        ):
+            with contextlib.redirect_stdout(out):
+                main.dump_data(123, {36: iperf(100, 10, 0)}, {"band": "5"})
+            names = sorted(p.name for p in (Path(d) / "results").iterdir())
+        self.assertEqual(["results.123.html", "results.123.json"], names)
+        self.assertIn("Best so far: channel 36", out.getvalue())
 
 
 class TestSay(unittest.TestCase):

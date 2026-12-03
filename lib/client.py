@@ -6,7 +6,7 @@ import urllib3
 from .utils import Say
 
 from pathlib import Path
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Optional, Union
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -145,6 +145,15 @@ class Client:
         if self.debug:
             return "auto"
         return self.find_radio(self.get_radio_table(), radio).get("channel", "auto")
+
+    def get_width(self, radio: str) -> Optional[int]:
+        """Channel width of a radio in MHz, if the controller says."""
+        if self.debug:
+            return None
+        try:
+            return int(self.find_radio(self.get_radio_table(), radio)["ht"])
+        except (KeyError, ValueError):
+            return None
 
     def change_chan(self, radio: str, chan: Channel) -> None:
         """Change one radio's channel, sending every other radio setting back as is."""
