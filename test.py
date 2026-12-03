@@ -89,16 +89,40 @@ class TestMain(unittest.TestCase):
             self.run_main(change, side_effect=KeyboardInterrupt)
         self.assertEqual([mock.call("na", 36), mock.call("na", "auto")], change.call_args_list)
 
-    def test_change_chan_retries_only_when_unreachable(self) -> None:
-        client, nm = mock.Mock(), mock.Mock()
-        with mock.patch("main.time.sleep"):
-            client.change_chan.side_effect = [Unreachable("down"), None]
-            self.assertEqual("", main.change_chan(client, nm, main.Mode.WIRELESS, "ng", 1))
-            nm.try_reconnect.assert_called_once()
+    def change(self, outcome: object) -> "tuple[str, mock.Mock, mock.Mock]":
+        client, nm, clock = mock.Mock(), mock.Mock(), [0.0]
+        client.change_chan.side_effect = outcome
+        with mock.patch("main.time") as t:
+            t.time.side_effect = lambda: clock[0]
+            t.sleep.side_effect = lambda s: clock.__setitem__(0, clock[0] + s)
+            error = main.change_chan(client, nm, main.Mode.WIRELESS, "na", 149)
+        return error, client, nm
 
-            client.change_chan.side_effect = ClientError("no")
-            self.assertEqual("no", main.change_chan(client, nm, main.Mode.WIRELESS, "ng", 1))
-        self.assertEqual(3, client.change_chan.call_count)
+    def test_change_chan_waits_out_dfs_without_touching_wifi(self) -> None:
+        error, _, nm = self.change([Unreachable("down")] * 25 + [None])  # 75s
+        self.assertEqual("", error)
+        nm.try_reconnect.assert_not_called()
+
+    def test_change_chan_reconnects_then_gives_up(self) -> None:
+        error, _, nm = self.change(Unreachable("down"))
+        self.assertEqual("down", error)
+        self.assertEqual(3, nm.try_reconnect.call_count)
+
+    def test_change_chan_does_not_retry_rejection(self) -> None:
+        error, client, _ = self.change(ClientError("no"))
+        self.assertEqual("no", error)
+        client.change_chan.assert_called_once()
+
+    def test_second_ctrl_c_reports_original_channel(self) -> None:
+        out = io.StringIO()
+        change = mock.Mock(side_effect=KeyboardInterrupt)
+        with mock.patch("main.Client") as c, contextlib.redirect_stdout(out):
+            c.return_value.get_chan.return_value = 149
+            c.return_value.change_chan = change
+            with self.assertRaises(KeyboardInterrupt):
+                main.test(main.Mode.WIRED, "ap", "unifi", "iperf", "5", "", 1, True)
+        self.assertEqual(2, change.call_count)
+        self.assertIn("set the channel to 149 by hand", out.getvalue())
 
 
 class TestSay(unittest.TestCase):

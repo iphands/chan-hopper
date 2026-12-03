@@ -13,6 +13,10 @@ from lib.pinger import Pinger
 from lib.nm import NetworkManager
 from lib.utils import Say, Utils
 
+# Seconds. A DFS channel takes the AP off air for at least 60s
+RECONNECT_AFTER = 90
+MAX_UNREACHABLE = 5 * 60
+
 
 class Mode(Enum):
     WIRELESS = 1
@@ -128,6 +132,7 @@ debug: {debug}
     except ClientError as e:
         Say.err(str(e))
         sys.exit(1)
+    print(f"Original channel: {original_chan}")
 
     def switch_chan(chan: int) -> str:
         """Switch to chan and wait for the link. Returns why it failed, or an empty string."""
@@ -165,13 +170,16 @@ debug: {debug}
             dump_data(int(start), json.dumps(tester.get_results()), debug)
     finally:
         print()
-        Say.start(f"Restoring original channel ({original_chan})")
-        error = change_chan(client, nm, m, radio, original_chan)
-        if error:
-            Say.end("failed")
-            Say.err(f"set the channel to {original_chan} by hand: {error}")
-        else:
-            Say.end()
+        Say.start(f"Restoring original channel ({original_chan}), this can take a few minutes")
+        error = "interrupted"
+        try:
+            error = change_chan(client, nm, m, radio, original_chan)
+        finally:
+            if error:
+                Say.end("failed")
+                Say.err(f"set the channel to {original_chan} by hand: {error}")
+            else:
+                Say.end()
 
     end = time.time()
     delta = end - start
@@ -181,20 +189,23 @@ debug: {debug}
 
 def change_chan(client: Client, nm: NetworkManager, m: Mode, radio: str, chan: Channel) -> str:
     """Returns why the change failed, or an empty string."""
-    error = ""
-    for _ in range(0, 5):
+    start = last_reconnect = time.time()
+    while True:
         try:
             client.change_chan(radio, chan)
             return ""
         except Unreachable as e:
-            # The previous channel may have left us without a link
-            error = str(e)
-            if m == Mode.WIRELESS:
+            # The previous channel may have left us without a link. Any network that reaches
+            # the controller will do, so only force a reconnect if nothing has come up by itself
+            now = time.time()
+            if now - start > MAX_UNREACHABLE:
+                return str(e)
+            if m == Mode.WIRELESS and now - last_reconnect > RECONNECT_AFTER:
                 nm.try_reconnect()
-            time.sleep(5)
+                last_reconnect = time.time()
+            time.sleep(3)
         except ClientError as e:
             return str(e)
-    return error
 
 
 if __name__ == "__main__":
